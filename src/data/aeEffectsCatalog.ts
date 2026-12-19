@@ -1,0 +1,45 @@
+export interface AeEffectEntry {
+  displayName: string;
+  matchName: string;
+  category: string;
+}
+
+export const AE_EFFECTS_CATALOG: AeEffectEntry[] = [
+  { displayName: 'Drop Shadow', matchName: 'ADBE Drop Shadow', category: 'Perspective' },
+  { displayName: 'Glow', matchName: 'ADBE Glo2', category: 'Stylize' },
+  { displayName: 'Gaussian Blur', matchName: 'ADBE Gaussian Blur 2', category: 'Blur & Sharpen' },
+  { displayName: 'Fast Box Blur', matchName: 'ADBE Box Blur2', category: 'Blur & Sharpen' },
+  { displayName: 'Directional Blur', matchName: 'ADBE Motion Blur', category: 'Blur & Sharpen' },
+  { displayName: 'Radial Blur', matchName: 'ADBE Radial Blur', category: 'Blur & Sharpen' },
+  { displayName: 'CC Force Motion Blur', matchName: 'CC Force Motion Blur', category: 'Time' },
+  { displayName: 'Posterize Time', matchName: 'ADBE Posterize Time', category: 'Time' },
+  { displayName: 'Echo', matchName: 'ADBE Echo', category: 'Time' },
+  { displayName: 'Transform', matchName: 'ADBE Geometry2', category: 'Distort' },
+  { displayName: 'Motion Tile', matchName: 'ADBE Tile', category: 'Stylize' },
+  { displayName: 'Turbulent Displace', matchName: 'ADBE Turbulent Displace', category: 'Distort' },
+  { displayName: 'Optics Compensation', matchName: 'ADBE Optics Compensation', category: 'Distort' },
+  { displayName: 'Warp', matchName: 'ADBE WRPMESH', category: 'Distort' },
+  { displayName: 'Liquify', matchName: 'ADBE LIQUIFY', category: 'Distort' },
+  { displayName: 'Curves', matchName: 'ADBE CurvesCustom', category: 'Color Correction' },
+  { displayName: 'Hue/Saturation', matchName: 'ADBE HUE SATURATION', category: 'Color Correction' },
+  { displayName: 'Tint', matchName: 'ADBE Tint', category: 'Color Correction' },
+  { displayName: 'Levels', matchName: 'ADBE Pro Levels2', category: 'Color Correction' },
+  { displayName: 'Lumetri Color', matchName: 'ADBE Lumetri', category: 'Color Correction' },
+  { displayName: 'Exposure', matchName: 'ADBE Exposure2', category: 'Color Correction' },
+  { displayName: 'Fill', matchName: 'ADBE Fill', category: 'Generate' },
+  { displayName: 'Gradient Ramp', matchName: 'ADBE Ramp', category: 'Generate' },
+  { displayName: '4-Color Gradient', matchName: 'ADBE 4ColorGradient', category: 'Generate' },
+  { displayName: 'Fractal Noise', matchName: 'ADBE Fractal Noise', category: 'Noise & Grain' },
+  { displayName: 'Noise', matchName: 'ADBE Noise2', category: 'Noise & Grain' },
+  { displayName: 'Posterize', matchName: 'ADBE Posterize', category: 'Stylize' },
+  { displayName: 'Roughen Edges', matchName: 'ADBE Roughen Edges', category: 'Stylize' },
+  { displayName: 'Linear Wipe', matchName: 'ADBE Linear Wipe', category: 'Transition' },
+  { displayName: 'Venetian Blinds', matchName: 'ADBE Venetian Blinds', category: 'Transition' },
+  { displayName: 'Simple Choker', matchName: 'ADBE Simple Choker', category: 'Matte' },
+  { displayName: 'Sharpen', matchName: 'ADBE Sharpen', category: 'Blur & Sharpen' },
+  { displayName: 'Unsharp Mask', matchName: 'ADBE Unsharp Mask2', category: 'Blur & Sharpen' },
+  { displayName: 'Deep Glow (Plugin)', matchName: 'Deep Glow', category: 'Plugin Everything' },
+  { displayName: 'S_Shake (Sapphire)', matchName: 'S_Shake', category: 'Sapphire' },
+  { displayName: 'S_Glow (Sapphire)', matchName: 'S_Glow', category: 'Sapphire' },
+  { displayName: 'Optical Flares', matchName: 'VideoCopilot Optical Flares', category: 'Video Copilot' },
+];

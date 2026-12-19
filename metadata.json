@@ -1,0 +1,6 @@
+{
+  "name": "GBR Studio — After Effects CEP Plugin",
+  "description": "Продвинутая панель для Adobe After Effects с профилями, модификаторами, хоткеями, библиотеками прекомпозов, 3D-моделями, текстовыми анимациями и экспортом .gbr",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
