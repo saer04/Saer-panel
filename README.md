@@ -61,7 +61,7 @@
 
 Требования: **Adobe After Effects** (`AEFT 15.0+`, CSXS `9.0+`).
 
-1. Экспортируйте архив `com.saer.panel` из веб-студии и распакуйте папку `com.saer.panel` в директорию CEP-расширений:
+1. Скачайте архив `com.saer.panel` из releases и распакуйте папку `com.saer.panel` в директорию CEP-расширений:
    - **Windows:**
      ```text
      C:\Program Files (x86)\Common Files\Adobe\CEP\extensions\com.saer.panel
