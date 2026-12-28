@@ -2382,23 +2382,23 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="launcher"] .app .it.sel-on, html[data-skin="launcher"] .app .it.mod-active { border-color:#5aa0dc !important; background-color:rgba(61,127,196,0.28) !important; }
   html[data-skin="launcher"] .app.icon-only .it { align-items:center; justify-content:center; min-height:calc(var(--btn-ico, 16px) + 34px); }
   html[data-skin="launcher"] .app.icon-only .it .accent-bar { top:5px; left:50%; right:auto; width:14px; height:3px; margin-left:-7px; border-radius:3px; }
-  html[data-skin="manga"] { --bg:#0a0a0a !important; --header-bg:#1c1c1e !important; --surface:#252527 !important; --surface-hover:#323235 !important; --input-bg:#161617 !important; --sub-bg:#1c1c1e !important; --border:#353538 !important; --text:#d6d6d8 !important; --muted:#8a8a8e !important; --accent:#f26c0d !important; --accent-hover:#ff8126 !important; --soft:rgba(242,108,13,0.22); }
-  html[data-skin="manga"] .app .header { background:#252527; border-radius:8px; padding:6px; }
-  html[data-skin="manga"] .app .header .profile-btn { font-size:13px; background:#1c1c1e; }
-  html[data-skin="manga"] .app .header #quickAddBtn { background:#f26c0d !important; color:#fff !important; }
-  html[data-skin="manga"] .app .header .nav-pills { background:transparent; padding:0; border-bottom:1px solid var(--border); border-radius:0; }
-  html[data-skin="manga"] .app .header .nav-pill.on { background:transparent; box-shadow:inset 0 -2px 0 #f26c0d; border-radius:0; color:#fff; }
-  html[data-skin="manga"] .app .view { background:#1c1c1e; border-radius:8px; padding:8px; }
-  html[data-skin="manga"] .app .grid, html[data-skin="manga"] .app .sec-grid { gap:8px; }
-  html[data-skin="manga"] .app .it { min-height:calc(var(--btn-h, 30px) + 14px); padding:6px 8px 9px; gap:8px; border-radius:6px; }
-  html[data-skin="manga"] .app .it:hover { border-color:#f26c0d !important; }
-  html[data-skin="manga"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:5px; }
-  html[data-skin="manga"] .app .it .lbl { font-weight:600; }
-  html[data-skin="manga"] .app .it .accent-bar { position:absolute; left:8px; bottom:3px; width:38%; height:3px; }
-  html[data-skin="manga"] .sec-hdr { font-size:14px; color:#e4e4e6; }
-  html[data-skin="manga"] .icon-btn.primary { background:#f26c0d; color:#fff; }
-  html[data-skin="manga"] .settings-bar, html[data-skin="manga"] .ctx { background:#2c2c2e !important; border-radius:8px; }
-  html[data-skin="manga"] input[type="checkbox"], html[data-skin="manga"] input[type="range"] { accent-color:#f26c0d; }
+  html[data-skin="amber"] { --bg:#0a0a0a !important; --header-bg:#1c1c1e !important; --surface:#252527 !important; --surface-hover:#323235 !important; --input-bg:#161617 !important; --sub-bg:#1c1c1e !important; --border:#353538 !important; --text:#d6d6d8 !important; --muted:#8a8a8e !important; --accent:#f26c0d !important; --accent-hover:#ff8126 !important; --soft:rgba(242,108,13,0.22); }
+  html[data-skin="amber"] .app .header { background:#252527; border-radius:8px; padding:6px; }
+  html[data-skin="amber"] .app .header .profile-btn { font-size:13px; background:#1c1c1e; }
+  html[data-skin="amber"] .app .header #quickAddBtn { background:#f26c0d !important; color:#fff !important; }
+  html[data-skin="amber"] .app .header .nav-pills { background:transparent; padding:0; border-bottom:1px solid var(--border); border-radius:0; }
+  html[data-skin="amber"] .app .header .nav-pill.on { background:transparent; box-shadow:inset 0 -2px 0 #f26c0d; border-radius:0; color:#fff; }
+  html[data-skin="amber"] .app .view { background:#1c1c1e; border-radius:8px; padding:8px; }
+  html[data-skin="amber"] .app .grid, html[data-skin="amber"] .app .sec-grid { gap:8px; }
+  html[data-skin="amber"] .app .it { min-height:calc(var(--btn-h, 30px) + 14px); padding:6px 8px 9px; gap:8px; border-radius:6px; }
+  html[data-skin="amber"] .app .it:hover { border-color:#f26c0d !important; }
+  html[data-skin="amber"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:5px; }
+  html[data-skin="amber"] .app .it .lbl { font-weight:600; }
+  html[data-skin="amber"] .app .it .accent-bar { position:absolute; left:8px; bottom:3px; width:38%; height:3px; }
+  html[data-skin="amber"] .sec-hdr { font-size:14px; color:#e4e4e6; }
+  html[data-skin="amber"] .icon-btn.primary { background:#f26c0d; color:#fff; }
+  html[data-skin="amber"] .settings-bar, html[data-skin="amber"] .ctx { background:#2c2c2e !important; border-radius:8px; }
+  html[data-skin="amber"] input[type="checkbox"], html[data-skin="amber"] input[type="range"] { accent-color:#f26c0d; }
   html[data-skin="timeline"] { --bg:#17131f !important; --header-bg:#201a2c !important; --surface:#261f34 !important; --surface-hover:#332946 !important; --input-bg:#110e18 !important; --sub-bg:#1c1727 !important; --border:#3a304f !important; --text:#f4eefc !important; --muted:#a797c0 !important; --accent:#8f6bff !important; --accent-hover:#a88bff !important; --soft:rgba(143,107,255,0.25); }
   html[data-skin="timeline"] body { background:linear-gradient(165deg,#261c3d,#17131f 45%,#14121b) !important; }
   html[data-skin="timeline"] .app { background:transparent; }
@@ -2436,6 +2436,34 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="classic2"] .app .sec-hdr span:last-child { order:2; }
   html[data-skin="classic2"] .app .settings-bar, html[data-skin="classic2"] .app .ctx { border:1px solid var(--border); border-radius:12px; }
   html[data-skin="classic2"] .app .icon-btn.primary { background:var(--accent); color:#fff; }
+  html[data-skin="nord"] { --bg:#0b1115 !important; --header-bg:#121c22 !important; --surface:#152028 !important; --surface-hover:#1c2b35 !important; --input-bg:#0d151a !important; --sub-bg:#101920 !important; --border:rgba(125,211,199,0.16) !important; --text:#e8f5f3 !important; --muted:#86a8aa !important; --accent:#2dd4bf !important; --accent-hover:#5eead4 !important; --soft:rgba(45,212,191,0.18); }
+  html[data-skin="nord"] body { background:radial-gradient(72% 40% at 14% 0%, rgba(45,212,191,0.16), transparent 66%), radial-gradient(56% 42% at 88% 6%, rgba(56,189,248,0.14), transparent 66%), linear-gradient(180deg,#111d24,#0b1115 54%,#080d11) !important; }
+  html[data-skin="nord"] .app { background:transparent; }
+  html[data-skin="nord"] .app .header { background:rgba(18,28,34,0.92); border:1px solid var(--border); border-radius:12px; padding:6px; box-shadow:0 8px 24px rgba(0,0,0,0.32), inset 0 1px 0 rgba(255,255,255,0.05); }
+  html[data-skin="nord"] .app .header .profile-btn { height:32px; font-weight:700; background:rgba(9,15,19,0.72); border:1px solid var(--border); border-radius:9px; color:#e8f5f3; }
+  html[data-skin="nord"] .app .header .profile-btn:hover { border-color:rgba(94,234,212,0.42); background:#132028; }
+  html[data-skin="nord"] .app .header #quickAddBtn { background:linear-gradient(135deg,#2dd4bf,#0ea5e9) !important; color:#052026 !important; font-weight:700; border-radius:9px; box-shadow:0 4px 14px rgba(45,212,191,0.28); }
+  html[data-skin="nord"] .app .header .nav-pills { background:rgba(8,13,17,0.75); border:1px solid rgba(125,211,199,0.12); border-radius:9px; padding:3px; }
+  html[data-skin="nord"] .app .header .nav-pill { border-radius:6px; color:var(--muted); }
+  html[data-skin="nord"] .app .header .nav-pill.on { background:linear-gradient(135deg,rgba(45,212,191,0.22),rgba(56,189,248,0.18)); color:#ecfeff; box-shadow:inset 0 0 0 1px rgba(94,234,212,0.38); }
+  html[data-skin="nord"] .app .grid, html[data-skin="nord"] .app .sec-grid { gap:7px; }
+  html[data-skin="nord"] .app .it { min-height:calc(var(--btn-h, 30px) + 14px); padding:6px 9px 9px; gap:8px; border:1px solid var(--border); border-radius:10px; background-image:linear-gradient(160deg,rgba(94,234,212,0.065),rgba(255,255,255,0) 62%) !important; box-shadow:inset 0 1px 0 rgba(255,255,255,0.055), 0 2px 8px rgba(0,0,0,0.22); transition:transform .14s, border-color .14s, box-shadow .14s; }
+  html[data-skin="nord"] .app .it:hover { border-color:#2dd4bf !important; transform:translateY(-1px); box-shadow:0 0 0 1px rgba(45,212,191,0.28), 0 7px 18px rgba(14,165,233,0.18); }
+  html[data-skin="nord"] .app .it:active { transform:scale(0.98); }
+  html[data-skin="nord"] .app .it.sel-on, html[data-skin="nord"] .app .it.mod-active { border-color:#5eead4 !important; background-color:rgba(45,212,191,0.18) !important; box-shadow:0 0 0 1px rgba(94,234,212,0.34); }
+  html[data-skin="nord"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:8px; box-shadow:inset 0 0 0 1px rgba(255,255,255,0.12); }
+  html[data-skin="nord"] .app .it .lbl { font-weight:600; color:#e8f5f3; }
+  html[data-skin="nord"] .app .it .accent-bar { position:absolute; left:9px; bottom:3px; width:26px; height:2px; border-radius:2px; opacity:0.9; }
+  html[data-skin="nord"] .app.icon-only .it .accent-bar { left:50%; bottom:4px; width:14px; margin-left:-7px; }
+  html[data-skin="nord"] .app .sec-hdr { display:flex; align-items:center; gap:8px; font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#7dd3c7; }
+  html[data-skin="nord"] .app .sec-hdr::after { content:""; flex:1; height:1px; background:linear-gradient(90deg,rgba(94,234,212,0.32),transparent); }
+  html[data-skin="nord"] .app .sx-tile { border:1px solid rgba(45,212,191,0.28); border-radius:10px; background:linear-gradient(135deg,rgba(45,212,191,0.12),rgba(56,189,248,0.08)); color:#dffaf6; }
+  html[data-skin="nord"] .app .sx-tile:hover { border-color:#5eead4; background:linear-gradient(135deg,rgba(45,212,191,0.2),rgba(56,189,248,0.15)); }
+  html[data-skin="nord"] .icon-btn.primary { background:linear-gradient(135deg,#2dd4bf,#0ea5e9); color:#052026; font-weight:700; }
+  html[data-skin="nord"] input, html[data-skin="nord"] select, html[data-skin="nord"] textarea { border:1px solid var(--border); border-radius:9px; }
+  html[data-skin="nord"] select option { background:#101920; color:#e8f5f3; }
+  html[data-skin="nord"] .settings-bar, html[data-skin="nord"] .ctx, html[data-skin="nord"] .sx-box, html[data-skin="nord"] .card { background:#101920 !important; border:1px solid var(--border); border-radius:12px; }
+  html[data-skin="nord"] input[type="checkbox"], html[data-skin="nord"] input[type="range"] { accent-color:#2dd4bf; }
   .sx-pop { position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:10px; }
   .sx-pop.hidden { display:none; }
   .sx-box { width:300px; max-height:100%; overflow-y:auto; background:var(--header-bg); border:1px solid var(--border); border-radius:10px; padding:8px; }
@@ -2539,8 +2567,9 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
         <option value="classic">Классика</option>
         <option value="classic2">Классика v2 (тест)</option>
         <option value="launcher">Лаунчер (тест)</option>
-        <option value="manga">MangaLib (тест)</option>
+        <option value="amber">Янтарь (тест)</option>
         <option value="timeline">Таймлайн (тест)</option>
+        <option value="nord">Север</option>
       </select>
     </div>
     <div style="border-top:1px solid var(--border);padding-top:5px;display:flex;flex-direction:column;gap:4px">
@@ -6085,6 +6114,8 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
 (function () {
   var sel = document.getElementById('skinSel'), saved = 'classic';
   try { saved = localStorage.getItem('saer_skin') || 'classic'; } catch (e) {}
+  if (saved === 'manga') saved = 'amber';
+  if (!sel.querySelector('option[value="' + saved + '"]')) saved = 'classic';
   function apply(v) { document.documentElement.setAttribute('data-skin', v); }
   sel.value = saved; apply(saved);
   sel.addEventListener('change', function () {
