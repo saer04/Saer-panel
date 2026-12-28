@@ -2268,7 +2268,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   .it:active { transform: scale(0.97); }
   .it .ico { border-radius: 6px; box-shadow: none; }
   .it:hover .ico { transform: none; }
-  .app:not(.icon-only) .it .accent-bar { position: absolute; left: 2px; top: 50%; height: 16px; margin-top: -8px; }
+  html:not([data-skin]) .app:not(.icon-only) .it .accent-bar, html[data-skin="classic"] .app:not(.icon-only) .it .accent-bar { position: absolute; left: 2px; top: 50%; height: 16px; margin-top: -8px; }
   .it .lbl-row { flex-wrap: wrap; gap: 1px 4px; }
   .it .lbl { flex: 0 1 auto; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--btn-lines, 2); white-space: normal; word-break: break-word; line-height: 1.2; }
   .it .badge-pill { border-radius: 4px; padding: 1px 4px; font-family: inherit; font-size: 10px; }
@@ -2394,7 +2394,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="amber"] .app .it:hover { border-color:#f26c0d !important; }
   html[data-skin="amber"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:5px; }
   html[data-skin="amber"] .app .it .lbl { font-weight:600; }
-  html[data-skin="amber"] .app .it .accent-bar { display:none; }
+  html[data-skin="amber"] .app .it .accent-bar { display:none !important; }
   html[data-skin="amber"] .sec-hdr { font-size:14px; color:#e4e4e6; }
   html[data-skin="amber"] .icon-btn.primary { background:#f26c0d; color:#fff; }
   html[data-skin="amber"] .settings-bar, html[data-skin="amber"] .ctx { background:#2c2c2e !important; border-radius:8px; }
@@ -6331,6 +6331,63 @@ exit /b
 `.replace(/\r?\n/g, '\r\n');
 }
 
+export function generateInstallMacCommand(): string {
+  return `#!/bin/bash
+printf '\\033]0;Установка Saer Panel\\007'
+
+SRC="$(cd "$(dirname "$0")" && pwd)"
+DST="$HOME/Library/Application Support/Adobe/CEP/extensions"
+PANEL_ID="com.saer.panel"
+
+pause_exit() {
+  echo
+  read -r -p "Нажмите Enter для закрытия..." _
+  exit "$1"
+}
+
+if pgrep -f "After Effects.*\\.app/Contents/MacOS/" >/dev/null 2>&1; then
+  echo "Сначала закройте Adobe After Effects."
+  pause_exit 1
+fi
+
+if [ ! -f "$SRC/$PANEL_ID/CSXS/manifest.xml" ]; then
+  echo "Не найдена папка $PANEL_ID. Сначала полностью распакуйте архив."
+  pause_exit 1
+fi
+
+for V in 9 10 11 12 13; do
+  defaults write "com.adobe.CSXS.$V" PlayerDebugMode 1
+done
+
+mkdir -p "$DST" || {
+  echo "Не удалось создать папку: $DST"
+  pause_exit 1
+}
+
+rm -rf "$DST/$PANEL_ID"
+cp -R "$SRC/$PANEL_ID" "$DST/$PANEL_ID" || {
+  echo "Ошибка копирования $PANEL_ID"
+  pause_exit 1
+}
+
+xattr -cr "$DST/$PANEL_ID" 2>/dev/null || true
+echo "Установлено: $PANEL_ID"
+
+if [ -d "$DST/$PANEL_ID.test" ]; then
+  rm -rf "$DST/$PANEL_ID.test"
+fi
+
+if [ -d "/Library/Application Support/Adobe/CEP/extensions/$PANEL_ID" ]; then
+  echo "ВНИМАНИЕ: есть старая копия в /Library/Application Support/Adobe/CEP/extensions/$PANEL_ID."
+  echo "Удалите её, чтобы не было дубля."
+fi
+
+echo
+echo "Готово. Откройте After Effects: Window -> Extensions -> Saer Panel"
+pause_exit 0
+`;
+}
+
 export function generateReadmeTxt(): string {
   return `Saer Panel ${SAER_DISPLAY_VERSION} — Установка плагина в Adobe After Effects
 =====================================================================
@@ -6340,6 +6397,16 @@ export function generateReadmeTxt(): string {
 2. Закройте After Effects и запустите install.bat.
    Скрипт включит PlayerDebugMode для CSXS 9–13 и скопирует панель в:
    %APPDATA%\\Adobe\\CEP\\extensions\\com.saer.panel
+3. Запустите After Effects и откройте:
+   Window -> Extensions -> Saer Panel
+
+Автоматическая установка (macOS):
+1. Полностью распакуйте архив (папка com.saer.panel и файл install_mac.command должны лежать рядом).
+2. Закройте After Effects и запустите install_mac.command.
+   Если macOS заблокирует запуск: откройте Терминал в этой папке и выполните:
+   chmod +x install_mac.command && xattr -d com.apple.quarantine install_mac.command 2>/dev/null; ./install_mac.command
+   Скрипт включит PlayerDebugMode для CSXS 9–13, снимет карантин и скопирует панель в:
+   ~/Library/Application Support/Adobe/CEP/extensions/com.saer.panel
 3. Запустите After Effects и откройте:
    Window -> Extensions -> Saer Panel
 

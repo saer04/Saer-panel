@@ -3,6 +3,7 @@ import {
   generateCepIndexHtml,
   generateHostJsx,
   generateInstallBat,
+  generateInstallMacCommand,
   generateManifestXml,
   generateReadmeTxt,
   generateWindowsAhkScript,
@@ -69,6 +70,9 @@ export async function parseSaerFile(file: File): Promise<SaerProfile> {
 export async function downloadSaerPluginZip(profiles: SaerProfile[]): Promise<void> {
   const zip = new JSZip();
   zip.file('install.bat', generateInstallBat());
+  zip.file('install_mac.command', generateInstallMacCommand(), {
+    unixPermissions: '755',
+  });
   const root = zip.folder('com.saer.panel');
   if (!root) throw new Error('Ошибка создания архива');
 
@@ -91,7 +95,11 @@ export async function downloadSaerPluginZip(profiles: SaerProfile[]): Promise<vo
     packsFolder?.file(`${safeName}.saer`, JSON.stringify(pack, null, 2));
   });
 
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    platform: 'UNIX',
+  });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

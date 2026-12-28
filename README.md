@@ -78,6 +78,24 @@
    Window -> Extensions -> Saer Panel
    ```
 
+### Автоматическая установка (macOS)
+
+1. Полностью распакуйте архив релиза (папка `com.saer.panel` и файл `install_mac.command` должны лежать рядом).
+2. Закройте After Effects и запустите **`install_mac.command`**.
+   Скрипт проверит, что AE закрыт, включит `PlayerDebugMode` для `CSXS.9`–`CSXS.13`, удалит старую тестовую копию `com.saer.panel.test`, снимет атрибут карантина macOS (`xattr -cr`) и скопирует панель в:
+   ```text
+   ~/Library/Application Support/Adobe/CEP/extensions/com.saer.panel
+   ```
+   > Если macOS заблокирует первый запуск из интернета, откройте Терминал в распакованной папке и выполните:
+   > ```bash
+   > chmod +x install_mac.command && xattr -d com.apple.quarantine install_mac.command 2>/dev/null; ./install_mac.command
+   > ```
+   > Если ранее панель стояла в `/Library/Application Support/Adobe/CEP/extensions/com.saer.panel`, скрипт предупредит об этом — удалите старую копию, чтобы не было дубля.
+3. Откройте After Effects и перейдите в:
+   ```text
+   Window -> Extensions -> Saer Panel
+   ```
+
 ### Ручная установка (Windows / macOS)
 
 1. Скопируйте папку `com.saer.panel` в директорию CEP-расширений:
