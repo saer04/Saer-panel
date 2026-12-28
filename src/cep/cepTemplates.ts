@@ -2378,10 +2378,10 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="launcher"] .app .it .ico svg { width:58%; height:58%; }
   html[data-skin="launcher"] .app .it .txt { flex:none; width:100%; }
   html[data-skin="launcher"] .app .it .lbl { font-weight:800; }
-  html[data-skin="launcher"] .app .it .accent-bar { position:absolute; top:12px; right:10px; width:18px; height:3px; }
+  html[data-skin="launcher"] .app .it .accent-bar { position:absolute; top:12px; right:10px; bottom:auto; left:auto; margin-top:0; width:18px; height:3px; }
   html[data-skin="launcher"] .app .it.sel-on, html[data-skin="launcher"] .app .it.mod-active { border-color:#5aa0dc !important; background-color:rgba(61,127,196,0.28) !important; }
   html[data-skin="launcher"] .app.icon-only .it { align-items:center; justify-content:center; min-height:calc(var(--btn-ico, 16px) + 34px); }
-  html[data-skin="launcher"] .app.icon-only .it .accent-bar { top:5px; left:50%; right:auto; width:14px; height:3px; margin-left:-7px; border-radius:3px; }
+  html[data-skin="launcher"] .app.icon-only .it .accent-bar { top:5px; right:auto; bottom:auto; left:50%; margin-top:0; width:14px; height:3px; margin-left:-7px; border-radius:3px; }
   html[data-skin="amber"] { --bg:#0a0a0a !important; --header-bg:#1c1c1e !important; --surface:#252527 !important; --surface-hover:#323235 !important; --input-bg:#161617 !important; --sub-bg:#1c1c1e !important; --border:#353538 !important; --text:#d6d6d8 !important; --muted:#8a8a8e !important; --accent:#f26c0d !important; --accent-hover:#ff8126 !important; --soft:rgba(242,108,13,0.22); }
   html[data-skin="amber"] .app .header { background:#252527; border-radius:8px; padding:6px; }
   html[data-skin="amber"] .app .header .profile-btn { font-size:13px; background:#1c1c1e; }
@@ -2394,7 +2394,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="amber"] .app .it:hover { border-color:#f26c0d !important; }
   html[data-skin="amber"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:5px; }
   html[data-skin="amber"] .app .it .lbl { font-weight:600; }
-  html[data-skin="amber"] .app .it .accent-bar { position:absolute; left:8px; bottom:3px; width:38%; height:3px; }
+  html[data-skin="amber"] .app .it .accent-bar { display:none; }
   html[data-skin="amber"] .sec-hdr { font-size:14px; color:#e4e4e6; }
   html[data-skin="amber"] .icon-btn.primary { background:#f26c0d; color:#fff; }
   html[data-skin="amber"] .settings-bar, html[data-skin="amber"] .ctx { background:#2c2c2e !important; border-radius:8px; }
@@ -2409,7 +2409,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="timeline"] .app .grid, html[data-skin="timeline"] .app .sec-grid { gap:7px; }
   html[data-skin="timeline"] .app .it { min-height:calc(var(--btn-h, 30px) + 10px); padding-left:14px; gap:8px; border:1px solid var(--border); border-left:4px solid #8f6bff; border-radius:4px 10px 10px 4px; }
   html[data-skin="timeline"] .app .it:hover { transform:translateX(2px); background-color:var(--surface-hover); }
-  html[data-skin="timeline"] .app .it .accent-bar { position:absolute; left:-4px; top:-1px; bottom:-1px; width:4px; height:auto; border-radius:4px 0 0 4px; }
+  html[data-skin="timeline"] .app .it .accent-bar { position:absolute; left:-4px; top:-1px; right:auto; bottom:-1px; margin-top:0; width:4px; height:auto; border-radius:4px 0 0 4px; }
   html[data-skin="timeline"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 8px); height:calc(var(--btn-ico, 16px) + 8px); border-radius:50%; }
   html[data-skin="timeline"] .app .it .lbl { font-weight:600; }
   html[data-skin="timeline"] .sec-hdr { font-size:13px; color:#cbb9ff; border-bottom:1px solid var(--border); padding-bottom:3px; }
@@ -2429,7 +2429,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="classic2"] .app .it:active { transform:translateY(2px); box-shadow:none; }
   html[data-skin="classic2"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 12px); height:calc(var(--btn-ico, 16px) + 12px); border-radius:8px; box-shadow:var(--ico-ring); }
   html[data-skin="classic2"] .app .it .lbl { font-weight:600; }
-  html[data-skin="classic2"] .app .it .accent-bar { position:absolute; right:7px; top:7px; width:5px; height:5px; border-radius:50%; }
+  html[data-skin="classic2"] .app .it .accent-bar { position:absolute; right:7px; top:7px; bottom:auto; left:auto; margin-top:0; width:5px; height:5px; border-radius:50%; }
   html[data-skin="classic2"] .app .it.has-mods::after { top:auto; bottom:5px; right:7px; }
   html[data-skin="classic2"] .app .sec-hdr { display:flex; align-items:center; gap:8px; color:var(--text); font-size:12px; font-weight:700; }
   html[data-skin="classic2"] .app .sec-hdr::after { content:""; order:1; flex:1; height:1px; background:var(--border); }
@@ -2453,8 +2453,9 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   html[data-skin="nord"] .app .it.sel-on, html[data-skin="nord"] .app .it.mod-active { border-color:#5eead4 !important; background-color:rgba(45,212,191,0.18) !important; box-shadow:0 0 0 1px rgba(94,234,212,0.34); }
   html[data-skin="nord"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:8px; box-shadow:inset 0 0 0 1px rgba(255,255,255,0.12); }
   html[data-skin="nord"] .app .it .lbl { font-weight:600; color:#e8f5f3; }
-  html[data-skin="nord"] .app .it .accent-bar { position:absolute; left:9px; bottom:3px; width:26px; height:2px; border-radius:2px; opacity:0.9; }
-  html[data-skin="nord"] .app.icon-only .it .accent-bar { left:50%; bottom:4px; width:14px; margin-left:-7px; }
+  html[data-skin="nord"] .app .it .accent-bar { position:absolute; top:7px; right:7px; bottom:auto; left:auto; margin-top:0; width:5px; height:5px; border-radius:50%; opacity:0.9; }
+  html[data-skin="nord"] .app .it.has-mods::after { top:auto; bottom:5px; right:7px; }
+  html[data-skin="nord"] .app.icon-only .it .accent-bar { top:4px; right:4px; bottom:auto; left:auto; margin-top:0; width:4px; height:4px; }
   html[data-skin="nord"] .app .sec-hdr { display:flex; align-items:center; gap:8px; font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#7dd3c7; }
   html[data-skin="nord"] .app .sec-hdr::after { content:""; flex:1; height:1px; background:linear-gradient(90deg,rgba(94,234,212,0.32),transparent); }
   html[data-skin="nord"] .app .sx-tile { border:1px solid rgba(45,212,191,0.28); border-radius:10px; background:linear-gradient(135deg,rgba(45,212,191,0.12),rgba(56,189,248,0.08)); color:#dffaf6; }
