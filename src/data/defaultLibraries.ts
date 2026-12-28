@@ -5,14 +5,11 @@ amp = 0.05;
 freq = 3.0;
 decay = 5.0;
 n = 0;
-if (numKeys > 0) {
-  n = nearestKey(time).index;
-  if (key(n).time > time) n--;
-}
+for (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }
 if (n > 0) {
   t = time - key(n).time;
   if (t > 0 && t < 10) {
-    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);
+    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));
     value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);
   } else { value; }
 } else { value; }`;
@@ -22,14 +19,11 @@ amp = 0.09;
 freq = 2.5;
 decay = 4.0;
 n = 0;
-if (numKeys > 0) {
-  n = nearestKey(time).index;
-  if (key(n).time > time) n--;
-}
+for (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }
 if (n > 0) {
   t = time - key(n).time;
   if (t > 0 && t < 10) {
-    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);
+    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));
     value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);
   } else { value; }
 } else { value; }`;
@@ -39,14 +33,11 @@ amp = 0.03;
 freq = 2.0;
 decay = 6.0;
 n = 0;
-if (numKeys > 0) {
-  n = nearestKey(time).index;
-  if (key(n).time > time) n--;
-}
+for (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }
 if (n > 0) {
   t = time - key(n).time;
   if (t > 0 && t < 10) {
-    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);
+    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));
     value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);
   } else { value; }
 } else { value; }`;
@@ -166,6 +157,7 @@ export const BUILTIN_ACTION_CATALOG: ActionCatalogItem[] = [
   { code: 'cam', ru: '3D Камера 30mm + Null', en: '3D Camera 30mm + Null' },
   { code: 'nul', ru: 'Нуль по центру компа', en: 'Comp-Fitted Null CTRL' },
   { code: 'nulCam', ru: 'Нуль орбиты для камеры', en: 'Camera Orbit Null' },
+  { code: 'nulFit', ru: '3D Camera Null под слой', en: '3D Camera Null Fitted to Layer' },
   { code: 'adj', ru: 'Adjustment по слою', en: 'Adjustment to Selection' },
   { code: 'textBox', ru: 'Плашка под текст', en: 'Auto Text Box' },
   { code: 'trackMatte', ru: 'Alpha Track Matte', en: 'Alpha Track Matte' },
@@ -340,15 +332,10 @@ export const DEFAULT_PROFILES: SaerProfile[] = [
       },
       {
         id: 'm-anchor-mid',
-        name: 'Anchor центр',
+        name: 'Anchor',
         type: 'act',
         value: 'anchorMid',
-        description: 'Якорь в центр · Shift: вверх · Alt: вниз · Ctrl: в центр компа',
-        modifiers: {
-          shift: { label: 'Anchor ↑', value: 'anchorUp' },
-          alt: { label: 'Anchor ↓', value: 'anchorDown' },
-          ctrl: { label: 'Центр компа', value: 'center' },
-        },
+        description: 'Опорная точка: сетка 3×3',
       },
       {
         id: 'm-align',
@@ -423,13 +410,7 @@ export const DEFAULT_PROFILES: SaerProfile[] = [
         name: 'Нуль-родитель',
         type: 'act',
         value: 'nul',
-        description:
-          '3D Null строго по центру и длительности компа · Shift: центр слоёв · Alt / Ctrl: орбита камеры',
-        modifiers: {
-          shift: { label: 'Null по слоям', value: 'nulSel' },
-          alt: { label: 'Null камеры', value: 'nulCam' },
-          ctrl: { label: 'Орбита камеры', value: 'nulCam' },
-        },
+        description: 'Нуль по длительности слоя в его опорной точке',
       },
       {
         id: 'm-adj',

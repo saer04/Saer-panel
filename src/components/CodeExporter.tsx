@@ -6,6 +6,7 @@ import {
   generateManifestXml,
   generateWindowsAhkScript,
 } from '../cep/cepTemplates';
+import { SAER_DISPLAY_VERSION, SAER_HOST_VER, SAER_ZIP_NAME } from '../cep/version';
 import { SaerProfile } from '../types/saer';
 import { SaerLang } from '../utils/i18n';
 
@@ -50,11 +51,16 @@ export function CodeExporter({ profiles, onDownloadZip, downloading, lang }: Cod
       {/* Install Guide */}
       <div className="lg:col-span-4 flex flex-col gap-4">
         <div className="rounded-xl border border-white/[0.08] bg-[#14171F] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <h2 className="font-display text-base font-semibold text-[#F0F2F7]">
-            {isEn
-              ? 'Ready-to-use Saer Panel for Windows'
-              : 'Готовый плагин Saer Panel для Windows'}
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-base font-semibold text-[#F0F2F7]">
+              {isEn
+                ? 'Ready-to-use Saer Panel for Windows'
+                : 'Готовый плагин Saer Panel для Windows'}
+            </h2>
+            <span className="shrink-0 font-mono text-[11px] text-[#4B9CF5]">
+              {SAER_DISPLAY_VERSION} · #{SAER_HOST_VER}
+            </span>
+          </div>
           <p className="mt-2 text-xs leading-relaxed text-[#9CA3AF]">
             {isEn ? (
               <>
@@ -90,8 +96,8 @@ export function CodeExporter({ profiles, onDownloadZip, downloading, lang }: Cod
                   ? 'Building archive...'
                   : 'Сборка архива...'
                 : isEn
-                  ? 'Download com.saer.panel_v2.zip'
-                  : 'Скачать com.saer.panel_v2.zip'}
+                  ? `Download ${SAER_ZIP_NAME}`
+                  : `Скачать ${SAER_ZIP_NAME}`}
             </span>
           </button>
         </div>

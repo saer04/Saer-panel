@@ -1,10 +1,16 @@
 import { SaerProfile } from '../types/saer';
+import {
+  SAER_CHANNEL,
+  SAER_DISPLAY_VERSION,
+  SAER_HOST_VER,
+  SAER_VERSION,
+} from './version';
 
 export function generateManifestXml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="7.0" ExtensionBundleId="com.saer.panel" ExtensionBundleVersion="2.0.0">
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.saer.panel" ExtensionBundleVersion="${SAER_VERSION}">
   <ExtensionList>
-    <Extension Id="com.saer.panel.main" Version="2.0.0"/>
+    <Extension Id="com.saer.panel.main" Version="${SAER_VERSION}"/>
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -48,8 +54,10 @@ export function generateManifestXml(): string {
 }
 
 export function generateHostJsx(): string {
-  return `/* Saer Panel Host Engine v2.1 - Windows & ExtendScript ES3 */
-var SAER_HOST_VER = 12;
+  return `/* Saer Panel Host Engine ${SAER_DISPLAY_VERSION} - Windows & ExtendScript ES3 */
+var SAER_VERSION = "${SAER_VERSION}";
+var SAER_CHANNEL = "${SAER_CHANNEL}";
+var SAER_HOST_VER = ${SAER_HOST_VER};
 
 function saerL(lang, ru, en) {
   return lang === "en" ? en : ru;
@@ -180,17 +188,114 @@ function saerSaveSelectedPrecomp(lang) {
   if (!L.length || !(L[0].source instanceof CompItem)) {
     return encodeURIComponent("ERR:" + saerL(lang, "Выдели слой-прекомпоз", "Select a precomp layer"));
   }
-  var compName = L[0].source.name;
-  var outFolder = new Folder(Folder.userData.fsName + "/Saer_Assets/precomps");
-  if (!outFolder.exists) outFolder.create();
-  var safeName = saerSafeName(compName) + ".aep";
-  var target = new File(outFolder.fsName + "/" + safeName);
-  var origFile = app.project.file;
-  app.project.save(target);
-  if (origFile && origFile.exists) {
-    try { app.project.save(origFile); } catch (ignore) {}
+  var comp = L[0].source;
+  var compName = comp.name.replace(/[|\\r\\n]+/g, " ");
+  var ask = saerL(lang, "Перед захватом нужно сохранить проект.\\n\\nПанель сохранит его, запишет прекомпоз «" + compName + "» в отдельный файл и снова откроет твой проект. История Ctrl+Z очистится.\\n\\nСохранить и продолжить?", "The project must be saved before grabbing.\\n\\nThe panel will save it, write precomp \\"" + compName + "\\" to a separate file and reopen your project. Undo history will be cleared.\\n\\nSave and continue?");
+  if (!confirm(ask, false, "Saer Panel")) return encodeURIComponent("ERR:" + saerL(lang, "Захват отменён", "Grab cancelled"));
+  var origFile, keep, target, activeId = c.id;
+  try {
+    if (app.project.file) app.project.save();
+    else app.project.saveWithDialog();
+    origFile = app.project.file;
+    if (!origFile || !origFile.exists) throw new Error(saerL(lang, "Проект не сохранён, захват отменён", "Project was not saved, grab cancelled"));
+    keep = saerCollectUsedItems(comp);
+    var outFolder = new Folder(Folder.userData.fsName + "/Saer_Assets/precomps");
+    if (!outFolder.exists) outFolder.create();
+    var base = outFolder.fsName + "/" + saerSafeName(compName);
+    var n = 2;
+    target = new File(base + ".aep");
+    while (target.exists) { target = new File(base + "_" + n + ".aep"); n++; }
+  } catch (e) {
+    return encodeURIComponent("ERR:" + e.message);
   }
-  return encodeURIComponent("OK|" + target.fsName + "|" + compName);
+  var err = "", files = 0, missing = 0, i, it;
+  try {
+    app.project.save(target);
+    for (i = 1; i <= app.project.numItems; i++) {
+      it = app.project.item(i);
+      if (it.comment.indexOf(SAER_MAIN_MARK) === 0) it.comment = it.comment.substring(SAER_MAIN_MARK.length);
+    }
+    comp.comment = SAER_MAIN_MARK + comp.comment;
+    app.project.reduceProject(keep);
+    for (i = 1; i <= app.project.numItems; i++) {
+      it = app.project.item(i);
+      if (it instanceof FootageItem && it.mainSource instanceof FileSource) {
+        files++;
+        if (it.footageMissing) missing++;
+      }
+    }
+    app.project.save();
+  } catch (e2) {
+    err = e2.message || String(e2);
+  }
+  try { app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES); } catch (e3) {}
+  try { app.open(origFile); } catch (e4) {}
+  var back = app.project && app.project.file && app.project.file.fsName === origFile.fsName;
+  if (back) {
+    try {
+      for (i = 1; i <= app.project.numItems; i++) {
+        if (app.project.item(i).id === activeId) { app.project.item(i).openInViewer(); break; }
+      }
+    } catch (e5) {}
+  }
+  if (err) {
+    try { if (target.exists) target.remove(); } catch (e6) {}
+  }
+  if (!back) {
+    return encodeURIComponent("ERR:" + saerL(lang, "Проект сохранён, но не открылся сам. Открой его вручную: ", "Your project is saved but did not reopen. Open it manually: ") + origFile.fsName);
+  }
+  if (err) return encodeURIComponent("ERR:" + saerL(lang, "Прекомпоз не захвачен: ", "Precomp was not grabbed: ") + err);
+  return encodeURIComponent("OK|" + target.fsName + "|" + compName + "|" + files + "|" + missing);
+}
+
+var SAER_MAIN_MARK = "[SAER_MAIN]";
+function saerCollectUsedItems(mainComp) {
+  var list = [], seen = {};
+  function addByName(name) {
+    for (var i = 1; i <= app.project.numItems; i++) {
+      if (app.project.item(i).name === name) addItem(app.project.item(i));
+    }
+  }
+  function scanExpr(g) {
+    for (var i = 1; i <= g.numProperties; i++) {
+      var p = g.property(i);
+      if (!p) continue;
+      if (p.propertyType !== PropertyType.PROPERTY) { scanExpr(p); continue; }
+      var ex = "";
+      try { if (p.canSetExpression) ex = p.expression; } catch (e) {}
+      if (!ex) continue;
+      var re = /(?:comp|footage)\\s*\\(\\s*(?:"([^"]+)"|'([^']+)')\\s*\\)/g, m;
+      while ((m = re.exec(ex)) !== null) addByName(m[1] || m[2]);
+    }
+  }
+  function addItem(item) {
+    if (!item || seen[item.id]) return;
+    seen[item.id] = true;
+    list.push(item);
+    if (!(item instanceof CompItem)) return;
+    for (var i = 1; i <= item.numLayers; i++) {
+      var l = item.layer(i);
+      if (l.source) addItem(l.source);
+      scanExpr(l);
+    }
+  }
+  addItem(mainComp);
+  return list;
+}
+function saerFindMainComp(folder, needMark) {
+  var i, it, sub;
+  for (i = 1; i <= folder.numItems; i++) {
+    it = folder.item(i);
+    if (it instanceof CompItem && (!needMark || it.comment.indexOf(SAER_MAIN_MARK) === 0)) return it;
+  }
+  for (i = 1; i <= folder.numItems; i++) {
+    it = folder.item(i);
+    if (it instanceof FolderItem) {
+      sub = saerFindMainComp(it, needMark);
+      if (sub) return sub;
+    }
+  }
+  return null;
 }
 
 function saerListEffects() {
@@ -293,9 +398,9 @@ function saerFindEffectMatchName(query) {
 }
 
 var EX = {
-  BOUNCE: "// Saer Bounce\\namp = 0.05;\\nfreq = 3.0;\\ndecay = 5.0;\\nn = 0;\\nif (numKeys > 0) {\\n  n = nearestKey(time).index;\\n  if (key(n).time > time) n--;\\n}\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }",
-  TASTY: "// Saer TASTY Bounce\\namp = 0.09;\\nfreq = 2.5;\\ndecay = 4.0;\\nn = 0;\\nif (numKeys > 0) {\\n  n = nearestKey(time).index;\\n  if (key(n).time > time) n--;\\n}\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }",
-  BOUNCE_SOFT: "// Saer Soft Bounce\\namp = 0.03;\\nfreq = 2.0;\\ndecay = 6.0;\\nn = 0;\\nif (numKeys > 0) {\\n  n = nearestKey(time).index;\\n  if (key(n).time > time) n--;\\n}\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }"
+  BOUNCE: "// Saer Bounce\\namp = 0.05;\\nfreq = 3.0;\\ndecay = 5.0;\\nn = 0;\\nfor (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }",
+  TASTY: "// Saer TASTY Bounce\\namp = 0.09;\\nfreq = 2.5;\\ndecay = 4.0;\\nn = 0;\\nfor (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }",
+  BOUNCE_SOFT: "// Saer Soft Bounce\\namp = 0.03;\\nfreq = 2.0;\\ndecay = 6.0;\\nn = 0;\\nfor (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }"
 };
 
 function saerIsNumericProp(p) {
@@ -342,21 +447,99 @@ function anchorPointMove(c, l, rx, ry, lang) {
   var r = l.sourceRectAtTime(c.time, false);
   var a = tr(l, "ADBE Anchor Point");
   var p = tr(l, "ADBE Position");
-  if (a.numKeys || p.numKeys || p.dimensionsSeparated) {
+  if (!r || !a || !p || a.numKeys || p.numKeys || p.dimensionsSeparated) {
     throw new Error(saerL(lang, "Anchor/Position с ключами или раздельный: пропущено", "Anchor/Position has keys or separated dimensions"));
   }
   var o = a.value;
   var n = [r.left + r.width * rx, r.top + r.height * ry];
   if (o.length > 2) n.push(o[2]);
   var s = tr(l, "ADBE Scale").value;
-  var g = tr(l, "ADBE Rotate Z").value * Math.PI / 180;
+  var rz = tr(l, "ADBE Rotate Z").value * Math.PI / 180;
   var x = (n[0] - o[0]) * s[0] / 100;
   var y = (n[1] - o[1]) * s[1] / 100;
   var v = p.value;
-  v[0] += x * Math.cos(g) - y * Math.sin(g);
-  v[1] += x * Math.sin(g) + y * Math.cos(g);
+  v[0] += x * Math.cos(rz) - y * Math.sin(rz);
+  v[1] += x * Math.sin(rz) + y * Math.cos(rz);
   a.setValue(n);
   p.setValue(v);
+}
+
+function saerCropPrecompToContent(c, outerLayer, lang) {
+  if (!(outerLayer.source instanceof CompItem)) throw new Error(saerL(lang, "Выбери слой-прекомп", "Select a precomp layer"));
+  var subC = outerLayer.source, minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9, found = false;
+  var t = Math.max(0, Math.min(subC.duration - subC.frameDuration, c.time - outerLayer.startTime));
+  for (var ci = 1; ci <= subC.numLayers; ci++) {
+    var sl = subC.layer(ci);
+    if (!sl.enabled || t < sl.inPoint || t > sl.outPoint) continue;
+    var sr;
+    try { sr = sl.sourceRectAtTime(t, false); } catch (eRect) { sr = null; }
+    if (!sr || sr.width <= 0 || sr.height <= 0) continue;
+    var pts = [[sr.left, sr.top], [sr.left + sr.width, sr.top], [sr.left + sr.width, sr.top + sr.height], [sr.left, sr.top + sr.height]];
+    for (var pi = 0; pi < pts.length; pi++) {
+      var cp;
+      try { cp = sl.toComp(pts[pi]); } catch (eComp) { cp = pts[pi]; }
+      minX = Math.min(minX, cp[0]); minY = Math.min(minY, cp[1]);
+      maxX = Math.max(maxX, cp[0]); maxY = Math.max(maxY, cp[1]); found = true;
+    }
+  }
+  if (!found || maxX <= minX || maxY <= minY) throw new Error(saerL(lang, "В прекомпе не найдено видимое содержимое", "No visible content found in precomp"));
+  var left = Math.floor(minX), top = Math.floor(minY);
+  var right = Math.ceil(maxX), bottom = Math.ceil(maxY);
+  var dx = right - left, dy = bottom - top;
+  var oldPos = tr(outerLayer, "ADBE Position").value;
+  for (ci = 1; ci <= subC.numLayers; ci++) {
+    var move = tr(subC.layer(ci), "ADBE Position"), mv = move.value;
+    if (mv.length > 2) move.setValue([mv[0] - left, mv[1] - top, mv[2]]);
+    else move.setValue([mv[0] - left, mv[1] - top]);
+  }
+  subC.width = Math.max(1, dx);
+  subC.height = Math.max(1, dy);
+  var os = tr(outerLayer, "ADBE Scale").value;
+  var orz = tr(outerLayer, "ADBE Rotate Z").value * Math.PI / 180;
+  var ox = left * os[0] / 100, oy = top * os[1] / 100;
+  var newPos = oldPos.slice(0);
+  newPos[0] += ox * Math.cos(orz) - oy * Math.sin(orz);
+  newPos[1] += ox * Math.sin(orz) + oy * Math.cos(orz);
+  tr(outerLayer, "ADBE Position").setValue(newPos);
+}
+
+function saerSplitTextLayer(c, l, mode, lang) {
+  if (!(l instanceof TextLayer)) throw new Error(saerL(lang, "Выбери текстовый слой", "Select a text layer"));
+  var source = l.property("Source Text"), doc = source.value, text = String(doc.text || "");
+  var parts, rows;
+  if (mode === "lines") parts = text.split(/\\r?\\n/);
+  else if (mode === "words") parts = text.match(/\\S+/g) || [];
+  else parts = text.split("");
+  if (!parts.length) throw new Error(saerL(lang, "Текст пуст", "Text is empty"));
+  rows = mode === "lines" ? parts.length : 1;
+  var basePos = tr(l, "ADBE Position").value, baseRect = l.sourceRectAtTime(c.time, false);
+  var baseCenter = [basePos[0] + (baseRect.left + baseRect.width / 2 - tr(l, "ADBE Anchor Point").value[0]) * tr(l, "ADBE Scale").value[0] / 100,
+    basePos[1] + (baseRect.top + baseRect.height / 2 - tr(l, "ADBE Anchor Point").value[1]) * tr(l, "ADBE Scale").value[1] / 100];
+  var made = [], widths = [], heights = [], i, nw, nr;
+  for (i = 0; i < parts.length; i++) {
+    nw = i === 0 ? l : l.duplicate();
+    nw.name = l.name + " - " + (mode === "letters" ? "буква " : mode === "words" ? "слово " : "строка ") + (i + 1);
+    var nd = nw.property("Source Text").value;
+    nd.text = parts[i];
+    nw.property("Source Text").setValue(nd);
+    nr = nw.sourceRectAtTime(c.time, false);
+    made.push(nw); widths.push(Math.max(1, nr.width)); heights.push(Math.max(1, nr.height));
+  }
+  var totalW = 0, totalH = 0;
+  for (i = 0; i < widths.length; i++) { totalW += widths[i]; totalH += heights[i]; }
+  var gap = mode === "words" ? Math.max(0, baseRect.width - totalW) / Math.max(1, widths.length - 1) : 0;
+  var cursor = baseCenter[0] - (mode === "lines" ? baseRect.width / 2 : (totalW + gap * (widths.length - 1)) / 2);
+  for (i = 0; i < made.length; i++) {
+    var cx = mode === "lines" ? baseCenter[0] : cursor + widths[i] / 2;
+    var cy = mode === "lines" ? baseCenter[1] + (i - (made.length - 1) / 2) * (baseRect.height / Math.max(1, made.length)) : baseCenter[1];
+    var ap = tr(made[i], "ADBE Anchor Point").value, rp = tr(made[i], "ADBE Position"), sc = tr(made[i], "ADBE Scale").value;
+    var rr = made[i].sourceRectAtTime(c.time, false);
+    ap[0] = rr.left + rr.width / 2; ap[1] = rr.top + rr.height / 2; tr(made[i], "ADBE Anchor Point").setValue(ap);
+    var pv = rp.value; pv[0] = cx; pv[1] = cy; rp.setValue(pv);
+    cursor += widths[i] + gap;
+  }
+  l.selected = false;
+  for (i = 0; i < made.length; i++) made[i].selected = true;
 }
 
 function findEndMarkerTime(l, fallbackDuration) {
@@ -447,6 +630,240 @@ function applyEaseSelected(c, inInf, outInf, isLinear) {
   }
 }
 
+function saerIsCameraLayer(lyr) {
+  if (!lyr) return false;
+  try { if (lyr instanceof CameraLayer) return true; } catch (e1) {}
+  try { if (lyr.matchName === "ADBE Camera Layer") return true; } catch (e2) {}
+  return false;
+}
+
+function saerIsLightLayer(lyr) {
+  if (!lyr) return false;
+  try { if (lyr instanceof LightLayer) return true; } catch (e1) {}
+  try { if (lyr.matchName === "ADBE Light Layer") return true; } catch (e2) {}
+  return false;
+}
+
+function saerIsNullLayer(lyr) {
+  if (!lyr) return false;
+  try { if (lyr.nullLayer === true) return true; } catch (e1) {}
+  return false;
+}
+
+function saerFindCamera(c, L) {
+  var ci;
+  if (L) {
+    for (ci = 0; ci < L.length; ci++) {
+      if (saerIsCameraLayer(L[ci])) return L[ci];
+    }
+  }
+  try {
+    if (c.activeCamera && saerIsCameraLayer(c.activeCamera)) return c.activeCamera;
+  } catch (acErr) {}
+  for (ci = 1; ci <= c.numLayers; ci++) {
+    try {
+      if (saerIsCameraLayer(c.layer(ci))) return c.layer(ci);
+    } catch (clErr) {}
+  }
+  return null;
+}
+
+function saerReadPropAt(prop, t, fallback) {
+  if (!prop) return fallback;
+  try { return prop.valueAtTime(t, false); } catch (e1) {}
+  try { return prop.value; } catch (e2) {}
+  return fallback;
+}
+
+function saerReadLayerPos(layer, t) {
+  var p = tr(layer, "ADBE Position");
+  var is3d = !!layer.threeDLayer;
+  if (p) {
+    var sep = false;
+    try { sep = !!p.dimensionsSeparated; } catch (eSep) {}
+    if (sep) {
+      var x = saerReadPropAt(tr(layer, "ADBE Position_0"), t, 0);
+      var y = saerReadPropAt(tr(layer, "ADBE Position_1"), t, 0);
+      var z = is3d ? saerReadPropAt(tr(layer, "ADBE Position_2"), t, 0) : 0;
+      return [Number(x) || 0, Number(y) || 0, Number(z) || 0];
+    }
+    var pv = saerReadPropAt(p, t, [0, 0, 0]);
+    if (pv && pv.length >= 2) {
+      return [Number(pv[0]) || 0, Number(pv[1]) || 0, (is3d && pv.length > 2) ? (Number(pv[2]) || 0) : 0];
+    }
+  }
+  return [0, 0, 0];
+}
+
+function saerLocalOffsetToParent(layer, lx, ly, lz, t) {
+  var ap = saerReadPropAt(tr(layer, "ADBE Anchor Point"), t, [0, 0, 0]);
+  var sc = saerReadPropAt(tr(layer, "ADBE Scale"), t, [100, 100, 100]);
+  var pv = saerReadLayerPos(layer, t);
+  var rzDeg = Number(saerReadPropAt(tr(layer, "ADBE Rotate Z"), t, 0)) || 0;
+  var rz = rzDeg * Math.PI / 180;
+  var ax = (Number(ap[0]) || 0);
+  var ay = (Number(ap[1]) || 0);
+  var az = (layer.threeDLayer && ap.length > 2) ? (Number(ap[2]) || 0) : 0;
+  var sx = (sc[0] !== undefined ? Number(sc[0]) : 100) / 100;
+  var sy = (sc[1] !== undefined ? Number(sc[1]) : 100) / 100;
+  var sz = (layer.threeDLayer && sc.length > 2) ? (Number(sc[2]) / 100) : 1;
+  var dx = (lx - ax) * sx;
+  var dy = (ly - ay) * sy;
+  var dz = (lz - az) * sz;
+  var wx = pv[0] + dx * Math.cos(rz) - dy * Math.sin(rz);
+  var wy = pv[1] + dx * Math.sin(rz) + dy * Math.cos(rz);
+  var wz = pv[2] + dz;
+  return [wx, wy, wz];
+}
+
+function saerLayerWorldPoint(layer, localPt, t) {
+  var pt = saerLocalOffsetToParent(layer, localPt[0], localPt[1], localPt[2] || 0, t);
+  var cur = layer.parent;
+  var guard = 0;
+  while (cur && guard < 20) {
+    pt = saerLocalOffsetToParent(cur, pt[0], pt[1], pt[2], t);
+    cur = cur.parent;
+    guard++;
+  }
+  return pt;
+}
+
+function saerLayerVisualBounds(c, layer) {
+  var t = c.time;
+  var rect = null;
+  try { rect = layer.sourceRectAtTime(t, false); } catch (rErr) { rect = null; }
+  var rw = (rect && rect.width > 0) ? rect.width : 0;
+  var rh = (rect && rect.height > 0) ? rect.height : 0;
+  if (!rw || !rh) {
+    try {
+      if (layer.width > 0 && layer.height > 0) {
+        rw = layer.width;
+        rh = layer.height;
+        rect = { left: 0, top: 0, width: rw, height: rh };
+      }
+    } catch (whErr) {}
+  }
+  var ap = saerReadPropAt(tr(layer, "ADBE Anchor Point"), t, [0, 0, 0]);
+  var localPt;
+  if (rect && rect.width > 0 && rect.height > 0) {
+    localPt = [rect.left + rect.width / 2, rect.top + rect.height / 2, 0];
+  } else {
+    localPt = [Number(ap[0]) || 0, Number(ap[1]) || 0, (layer.threeDLayer && ap.length > 2) ? (Number(ap[2]) || 0) : 0];
+  }
+  var wp;
+  try {
+    wp = saerLayerWorldPoint(layer, localPt, t);
+  } catch (wpErr) {
+    wp = saerReadLayerPos(layer, t);
+  }
+  var sc = saerReadPropAt(tr(layer, "ADBE Scale"), t, [100, 100, 100]);
+  var boxW = Math.round(Math.max(40, Math.min(4000, (rw > 0 ? rw : 100) * Math.abs(sc[0] || 100) / 100)));
+  var boxH = Math.round(Math.max(40, Math.min(4000, (rh > 0 ? rh : 100) * Math.abs(sc[1] || 100) / 100)));
+  return {
+    pos: [wp[0], wp[1], wp.length > 2 ? wp[2] : 0],
+    width: boxW,
+    height: boxH
+  };
+}
+
+function saerFindTopParent(layer) {
+  if (!layer) return null;
+  var cur = layer.parent;
+  var top = null;
+  var guard = 0;
+  while (cur && guard < 25) {
+    top = cur;
+    cur = cur.parent;
+    guard++;
+  }
+  return top;
+}
+
+function saerFindPrevCamNull(c, fitCam, L, ignoreLayer) {
+  var i;
+  if (L) {
+    for (i = 0; i < L.length; i++) {
+      if (L[i] !== ignoreLayer && saerIsNullLayer(L[i])) return L[i];
+    }
+  }
+  if (fitCam && fitCam.parent) {
+    var topCamParent = saerFindTopParent(fitCam);
+    if (topCamParent && topCamParent !== ignoreLayer) return topCamParent;
+  }
+  for (i = 1; i <= c.numLayers; i++) {
+    var lyr = c.layer(i);
+    if (lyr === ignoreLayer || !saerIsNullLayer(lyr)) continue;
+    var nm = String(lyr.name || "");
+    if (nm.indexOf("CAM CTRL") === 0 || nm.indexOf("CAM ORBIT NULL") === 0) return lyr;
+  }
+  return null;
+}
+
+function saerNextCamCtrlName(c, ignoreLayer) {
+  var maxN = 0;
+  var foundAny = false;
+  for (var i = 1; i <= c.numLayers; i++) {
+    var lyr = c.layer(i);
+    if (lyr === ignoreLayer) continue;
+    var nm = String(lyr.name || "");
+    if (nm === "CAM CTRL") {
+      foundAny = true;
+      if (maxN < 1) maxN = 1;
+    } else if (nm.indexOf("CAM CTRL ") === 0) {
+      var num = parseInt(nm.substring(9), 10);
+      if (!isNaN(num) && num > maxN) {
+        foundAny = true;
+        maxN = num;
+      }
+    }
+  }
+  if (!foundAny) return "CAM CTRL";
+  return "CAM CTRL " + (maxN + 1);
+}
+
+function saerSafeParent(child, parent) {
+  if (!child || !parent || child === parent) return false;
+  var wasLocked = false;
+  try {
+    wasLocked = !!child.locked;
+    if (wasLocked) child.locked = false;
+  } catch (ulErr) {}
+  var ok = false;
+  try {
+    child.setParentWithJump(parent);
+    ok = (child.parent === parent);
+  } catch (sjErr) {}
+  if (!ok) {
+    try {
+      child.parent = parent;
+      ok = (child.parent === parent);
+    } catch (dpErr) {}
+  }
+  if (wasLocked) {
+    try { child.locked = true; } catch (rlErr) {}
+  }
+  return ok;
+}
+
+function saerSetNullSize(m, w, h) {
+  try {
+    if (m.source instanceof FootageItem && m.source.mainSource instanceof SolidSource && m.source.usedIn && m.source.usedIn.length === 1) {
+      m.source.width = Math.max(40, Math.min(4000, Math.round(w)));
+      m.source.height = Math.max(40, Math.min(4000, Math.round(h)));
+    }
+  } catch (szErr) {}
+  var nw = 100, nh = 100;
+  try {
+    if (m.source && m.source.width > 0 && m.source.height > 0) {
+      nw = m.source.width;
+      nh = m.source.height;
+    }
+  } catch (rdErr) {}
+  tr(m, "ADBE Anchor Point").setValue([nw / 2, nh / 2, 0]);
+  tr(m, "ADBE Scale").setValue([100, 100, 100]);
+  return [nw, nh];
+}
+
 function act(c, k, L, lang) {
   var i, l;
   if (k === "cam" || k === "camDof") {
@@ -498,35 +915,130 @@ function act(c, k, L, lang) {
     return;
   }
   if (k === "nul" || k === "nulSel" || k === "nulCam") {
+    saerSimpleNull(c, L);
+    return;
+  }
+
+  if (k === "nul" || k === "nulSel" || k === "nulCam" || k === "nulFit") {
     var m = c.layers.addNull();
     var cxN = c.width / 2;
     var cyN = c.height / 2;
-    m.threeDLayer = true;
+    m.threeDLayer = (k === "nulCam" || k === "nulFit");
     m.inPoint = 0;
     m.outPoint = c.duration;
     tr(m, "ADBE Anchor Point").setValue([50, 50, 0]);
-    tr(m, "ADBE Orientation").setValue([0, 0, 0]);
-    tr(m, "ADBE Rotate X").setValue(0);
-    tr(m, "ADBE Rotate Y").setValue(0);
+    tr(m, "ADBE Scale").setValue([100, 100, 100]);
+    if (m.threeDLayer) {
+      tr(m, "ADBE Orientation").setValue([0, 0, 0]);
+      tr(m, "ADBE Rotate X").setValue(0);
+      tr(m, "ADBE Rotate Y").setValue(0);
+    }
     tr(m, "ADBE Rotate Z").setValue(0);
 
-    if (k === "nulCam") {
-      m.name = "CAM ORBIT NULL";
-      tr(m, "ADBE Position").setValue([cxN, cyN, 0]);
-      try { m.moveToBeginning(); } catch (mvTopErr) {}
-      var targetCam = null;
+    if (k === "nulFit") {
+      var fitCam = saerFindCamera(c, L);
+      var prevNull = saerFindPrevCamNull(c, fitCam, L, m);
+      m.name = saerNextCamCtrlName(c, m);
+      try { m.moveToBeginning(); } catch (mvFitTop) {}
+      var fitLayer = null;
       for (i = 0; i < L.length; i++) {
-        if (L[i] instanceof CameraLayer) { targetCam = L[i]; break; }
-      }
-      if (!targetCam && c.activeCamera) targetCam = c.activeCamera;
-      if (!targetCam) {
-        for (i = 1; i <= c.numLayers; i++) {
-          if (c.layer(i) instanceof CameraLayer) { targetCam = c.layer(i); break; }
+        if (!saerIsCameraLayer(L[i]) && !saerIsLightLayer(L[i]) && !saerIsNullLayer(L[i])) {
+          fitLayer = L[i];
+          break;
         }
       }
-      if (targetCam) {
-        try { targetCam.setParentWithJump(m); } catch (pErr) { targetCam.parent = m; }
+      var fitPos = [cxN, cyN, 0];
+      if (fitLayer) {
+        var b = saerLayerVisualBounds(c, fitLayer);
+        fitPos = b.pos;
+        saerSetNullSize(m, b.width, b.height);
+        var sIn = fitLayer.inPoint, sOut = fitLayer.outPoint;
+        if (sOut > sIn) {
+          try {
+            if (sIn >= m.outPoint) { m.outPoint = sOut; m.inPoint = sIn; }
+            else { m.inPoint = sIn; m.outPoint = sOut; }
+          } catch (tmErr) {}
+        }
       }
+      if (prevNull) {
+        if (prevNull.parent) {
+          var prevAp = saerReadPropAt(tr(prevNull, "ADBE Anchor Point"), c.time, [50, 50, 0]);
+          fitPos = saerLayerWorldPoint(prevNull, [Number(prevAp[0]) || 0, Number(prevAp[1]) || 0, (prevNull.threeDLayer && prevAp.length > 2) ? (Number(prevAp[2]) || 0) : 0], c.time);
+        } else {
+          fitPos = saerReadLayerPos(prevNull, c.time);
+        }
+      }
+      tr(m, "ADBE Position").setValue(fitPos);
+      var bound = false;
+      if (fitCam) {
+        var camRoot = saerFindTopParent(fitCam);
+        if (camRoot && camRoot !== m) {
+          try { m.moveBefore(camRoot); } catch (mvPrevErr) {}
+          bound = saerSafeParent(camRoot, m);
+          if (!bound) bound = saerSafeParent(fitCam, m);
+        } else {
+          bound = saerSafeParent(fitCam, m);
+        }
+        if (!bound) {
+          throw new Error(saerL(lang, "Не удалось привязать камеру к Null", "Failed to parent camera to Null"));
+        }
+      } else {
+        var zoomFit = (30 / 36) * c.width;
+        var newCam = c.layers.addCamera("Camera", [fitPos[0], fitPos[1]]);
+        newCam.autoOrient = AutoOrientType.CAMERA_OR_POINT_OF_INTEREST;
+        var ncOpts = newCam.property("ADBE Camera Options Group");
+        ncOpts.property("ADBE Camera Zoom").setValue(zoomFit);
+        ncOpts.property("ADBE Camera Depth of Field").setValue(0);
+        try { tr(newCam, "ADBE Orientation").setValue([0, 0, 0]); } catch (ncp3) {}
+        try { tr(newCam, "ADBE Rotate X").setValue(0); } catch (ncp4) {}
+        try { tr(newCam, "ADBE Rotate Y").setValue(0); } catch (ncp5) {}
+        try { tr(newCam, "ADBE Rotate Z").setValue(0); } catch (ncp6) {}
+        try { newCam.moveAfter(m); } catch (mvNewCam) {}
+        bound = saerSafeParent(newCam, m);
+        if (!bound) {
+          try { newCam.parent = m; bound = (newCam.parent === m); } catch (ncErr2) {}
+        }
+        if (!bound) {
+          throw new Error(saerL(lang, "Не удалось привязать камеру к Null", "Failed to parent camera to Null"));
+        }
+        var mAp = saerReadPropAt(tr(m, "ADBE Anchor Point"), c.time, [50, 50, 0]);
+        try { tr(newCam, "ADBE Anchor Point").setValue([mAp[0], mAp[1], 0]); } catch (ncp1) {}
+        try { tr(newCam, "ADBE Position").setValue([mAp[0], mAp[1], -zoomFit]); } catch (ncp2) {}
+      }
+      for (i = 1; i <= c.numLayers; i++) {
+        try { c.layer(i).selected = false; } catch (dsErr) {}
+      }
+      m.selected = true;
+      return;
+    }
+
+    if (k === "nulCam") {
+      m.name = saerNextCamCtrlName(c, m);
+      tr(m, "ADBE Position").setValue([cxN, cyN, 0]);
+      try { m.moveToBeginning(); } catch (mvTopErr) {}
+      // selected layers (or all, if none) become 3D so the camera affects them
+      var list = [];
+      if (L.length) { for (i = 0; i < L.length; i++) list.push(L[i]); }
+      else { for (i = 1; i <= c.numLayers; i++) list.push(c.layer(i)); }
+      for (i = 0; i < list.length; i++) {
+        var ly = list[i];
+        if (ly === m || saerIsCameraLayer(ly) || saerIsLightLayer(ly) || saerIsNullLayer(ly)) continue;
+        try { if (!ly.adjustmentLayer && !ly.locked) ly.threeDLayer = true; } catch (e3d) {}
+      }
+      var cam = saerFindCamera(c, L);
+      if (!cam) {
+        cam = c.layers.addCamera("Camera", [cxN, cyN]);
+        cam.autoOrient = AutoOrientType.NO_AUTO_ORIENT;
+        var zoom = cam.property("ADBE Camera Options Group").property("ADBE Camera Zoom").value;
+        tr(cam, "ADBE Position").setValue([cxN, cyN, -zoom]);
+        cam.moveAfter(m);
+      }
+      var root = saerFindTopParent(cam) || cam;
+      if (root !== m) root.parent = m;
+      for (i = 1; i <= c.numLayers; i++) {
+        try { c.layer(i).selected = false; } catch (dsCamErr) {}
+      }
+      m.selected = true;
       return;
     }
 
@@ -540,19 +1052,23 @@ function act(c, k, L, lang) {
 
     if (k === "nulSel" && L.length > 0) {
       m.name = "Null Selection";
-      var sx = 0, sy = 0, minInN = L[0].inPoint, maxOutN = L[0].outPoint;
+      var sx = 0, sy = 0, sz = 0, minInN = L[0].inPoint, maxOutN = L[0].outPoint;
       for (i = 0; i < L.length; i++) {
         var q = tr(L[i], "ADBE Position").value;
-        sx += q[0]; sy += q[1];
+        sx += q[0]; sy += q[1]; sz += (L[i].threeDLayer && q.length > 2) ? q[2] : 0;
         if (L[i].inPoint < minInN) minInN = L[i].inPoint;
         if (L[i].outPoint > maxOutN) maxOutN = L[i].outPoint;
       }
-      m.inPoint = minInN;
-      m.outPoint = maxOutN;
-      tr(m, "ADBE Position").setValue([sx / L.length, sy / L.length, 0]);
+      if (maxOutN > minInN) {
+        try {
+          if (minInN >= m.outPoint) { m.outPoint = maxOutN; m.inPoint = minInN; }
+          else { m.inPoint = minInN; m.outPoint = maxOutN; }
+        } catch (selTmErr) {}
+      }
+      tr(m, "ADBE Position").setValue([sx / L.length, sy / L.length, sz / L.length]);
       try { m.moveBefore(topSel); } catch (mvSelErr) {}
       for (i = 0; i < L.length; i++) {
-        try { L[i].setParentWithJump(m); } catch (ep1) { L[i].parent = m; }
+        L[i].parent = m;
       }
       return;
     }
@@ -562,7 +1078,7 @@ function act(c, k, L, lang) {
     if (L.length > 0) {
       try { m.moveBefore(topSel); } catch (mvNullErr) {}
       for (i = 0; i < L.length; i++) {
-        try { L[i].setParentWithJump(m); } catch (ep2) { L[i].parent = m; }
+        L[i].parent = m;
       }
     }
     return;
@@ -1011,24 +1527,7 @@ function act(c, k, L, lang) {
       }
     }
     if (k === "cropPrecomp" && (l.source instanceof CompItem)) {
-      var subC = l.source;
-      if (subC.numLayers > 0) {
-        var cMin = subC.layer(1).inPoint, cMax = subC.layer(1).outPoint;
-        for (var cj = 2; cj <= subC.numLayers; cj++) {
-          var subL = subC.layer(cj);
-          if (subL.inPoint < cMin) cMin = subL.inPoint;
-          if (subL.outPoint > cMax) cMax = subL.outPoint;
-        }
-        var newDur = Math.max(subC.frameDuration * 2, cMax - cMin);
-        for (cj = 1; cj <= subC.numLayers; cj++) {
-          try { subC.layer(cj).startTime -= cMin; } catch (eCp) {}
-        }
-        subC.duration = newDur;
-        var prevIn = l.inPoint, prevOut = l.outPoint;
-        l.startTime += cMin;
-        try { l.inPoint = Math.max(l.startTime, prevIn); } catch (eCpIn) {}
-        try { l.outPoint = Math.min(l.startTime + newDur, prevOut); } catch (eCpOut) {}
-      }
+      saerCropPrecompToContent(c, l, lang);
     }
     if (k === "unPrecomp" && (l.source instanceof CompItem)) {
       var uSub = l.source;
@@ -1084,9 +1583,16 @@ function act(c, k, L, lang) {
       try { if (l.threeDLayer) { tr(l, "ADBE Orientation").setValue([0, 0, 0]); tr(l, "ADBE Rotate X").setValue(0); tr(l, "ADBE Rotate Y").setValue(0); } } catch (r3d) {}
       try { tr(l, "ADBE Opacity").setValue(100); } catch (rOp) {}
     }
+    if (k === "anchorTopLeft") anchorPointMove(c, l, 0, 0, lang);
+    if (k === "anchorTop") anchorPointMove(c, l, 0.5, 0, lang);
     if (k === "anchorUp") anchorPointMove(c, l, 0.5, 0, lang);
+    if (k === "anchorTopRight") anchorPointMove(c, l, 1, 0, lang);
+    if (k === "anchorLeft") anchorPointMove(c, l, 0, 0.5, lang);
     if (k === "anchorMid") anchorPointMove(c, l, 0.5, 0.5, lang);
+    if (k === "anchorRight") anchorPointMove(c, l, 1, 0.5, lang);
+    if (k === "anchorBottomLeft") anchorPointMove(c, l, 0, 1, lang);
     if (k === "anchorDown") anchorPointMove(c, l, 0.5, 1.0, lang);
+    if (k === "anchorBottomRight") anchorPointMove(c, l, 1, 1, lang);
     if (k === "snapStart") l.startTime += (c.time - l.inPoint);
     if (k === "trimIn" && c.time < l.outPoint - c.frameDuration) l.inPoint = c.time;
     if (k === "trimOut" && c.time > l.inPoint + c.frameDuration) l.outPoint = c.time;
@@ -1126,15 +1632,8 @@ function act(c, k, L, lang) {
       w[0] = c.width / 2; w[1] = c.height / 2;
       put(p, w, c.time);
     }
-    if (k === "letters" && l instanceof TextLayer) {
-      var A = l.property("ADBE Text Properties").property("ADBE Text Animators");
-      A.addProperty("ADBE Text Animator");
-      var a = A.numProperties;
-      A.property(a).property("ADBE Text Animator Properties").addProperty("ADBE Text Opacity").setValue(0);
-      A.property(a).property("ADBE Text Selectors").addProperty("ADBE Text Selector");
-      var st = A.property(a).property("ADBE Text Selectors").property(1).property("ADBE Text Percent Start");
-      st.setValueAtTime(c.time, 0);
-      st.setValueAtTime(c.time + 1, 100);
+    if ((k === "splitLines" || k === "splitWords" || k === "splitLetters") && l instanceof TextLayer) {
+      saerSplitTextLayer(c, l, k === "splitLines" ? "lines" : (k === "splitWords" ? "words" : "letters"), lang);
     }
   }
 }
@@ -1183,13 +1682,9 @@ function saerRun(type, val, assetB64, profileName, lang) {
       var imported = app.project.importFile(io);
       var folder = saerGetAssetFolder();
       imported.parentFolder = folder;
-      var targetComp = null;
-      for (i = 1; i <= imported.numItems; i++) {
-        if (imported.item(i) instanceof CompItem) {
-          targetComp = imported.item(i);
-          break;
-        }
-      }
+      var targetComp = saerFindMainComp(imported, true);
+      if (targetComp) targetComp.comment = targetComp.comment.substring(SAER_MAIN_MARK.length);
+      else targetComp = saerFindMainComp(imported, false);
       if (!targetComp) throw new Error(saerL(lang, "В .aep не найден прекомпоз", "No precomp found in .aep"));
       var preLayer = c.layers.add(targetComp);
       preLayer.startTime = c.time;
@@ -1309,6 +1804,17 @@ function saerRun(type, val, assetB64, profileName, lang) {
   }
 }
 
+function saerOpenDataFolder(lang) {
+  try {
+    var dir = new Folder(Folder.userData.fsName + "/Saer_Panel");
+    if (!dir.exists) dir.create();
+    dir.execute();
+    return "ok";
+  } catch (e) {
+    return encodeURIComponent(saerL(lang, "Не удалось открыть папку: ", "Failed to open folder: ") + e.message);
+  }
+}
+
 function saerGetKbMods() {
   try {
     var kb = ScriptUI.environment.keyboardState;
@@ -1344,6 +1850,143 @@ function saerRunSmart(type, val, b64, prof, sType, sVal, sB64, aType, aVal, aB64
   var res = saerRun(rType, rVal, rB64, prof, lang);
   if (res === "ok") return "ok|" + used;
   return res;
+}
+function saerEase(x1, y1, x2, y2) {
+  var c = app.project.activeItem, done = 0;
+  if (!(c instanceof CompItem)) return "ERR:comp";
+  app.beginUndoGroup("Saer Ease");
+  try {
+    var sp = c.selectedProperties;
+    for (var i = 0; i < sp.length; i++) {
+      var p = sp[i];
+      if (p.propertyType !== PropertyType.PROPERTY || !p.selectedKeys || p.selectedKeys.length < 2) continue;
+      var keys = p.selectedKeys;
+      for (var k = 0; k < keys.length - 1; k++) {
+        var a = keys[k], b = keys[k + 1];
+        if (b !== a + 1) continue;
+        var dt = p.keyTime(b) - p.keyTime(a), va = p.keyValue(a), vb = p.keyValue(b);
+        var dims = p.keyOutTemporalEase(a).length, out = [], inn = [];
+        var spatial = p.propertyValueType === PropertyValueType.TwoD_SPATIAL || p.propertyValueType === PropertyValueType.ThreeD_SPATIAL;
+        for (var d = 0; d < dims; d++) {
+          var avg = 0;
+          if (spatial) {
+            var q = 0;
+            for (var n = 0; n < va.length; n++) q += Math.pow(vb[n] - va[n], 2);
+            avg = Math.sqrt(q) / dt;
+          } else if (typeof va === "number") avg = (vb - va) / dt;
+          else if (va instanceof Array) avg = (vb[d] - va[d]) / dt;
+          out.push(new KeyframeEase(avg * y1 / x1, Math.max(0.1, x1 * 100)));
+          inn.push(new KeyframeEase(avg * (1 - y2) / (1 - x2), Math.max(0.1, (1 - x2) * 100)));
+        }
+        p.setTemporalEaseAtKey(a, p.keyInTemporalEase(a), out);
+        p.setTemporalEaseAtKey(b, inn, p.keyOutTemporalEase(b));
+        p.setInterpolationTypeAtKey(a, p.keyInInterpolationType(a), KeyframeInterpolationType.BEZIER);
+        p.setInterpolationTypeAtKey(b, KeyframeInterpolationType.BEZIER, p.keyOutInterpolationType(b));
+        done++;
+      }
+    }
+  } catch (e) { app.endUndoGroup(); return "ERR:" + encodeURIComponent(e.message); }
+  app.endUndoGroup();
+  return "OK|" + done;
+}
+
+function saerGrabFxFull() {
+  try {
+    var c = app.project.activeItem, fx = null;
+    var sp = c.selectedProperties;
+    for (var i = 0; i < sp.length && !fx; i++) {
+      var p = sp[i];
+      while (p && !p.isEffect) p = p.parentProperty;
+      if (p) fx = p;
+    }
+    if (!fx) return "ERR";
+    var lines = [];
+    function walk(g, path) {
+      for (var j = 1; j <= g.numProperties; j++) {
+        var q = g.property(j), at = path.concat([j]);
+        try {
+          if (q.propertyType !== PropertyType.PROPERTY) { walk(q, at); continue; }
+          var t = q.propertyValueType;
+          if (t === PropertyValueType.NO_VALUE || t === PropertyValueType.CUSTOM_VALUE || t === PropertyValueType.LAYER_INDEX || t === PropertyValueType.MASK_INDEX) continue;
+          if (q.expressionEnabled && q.expression) lines.push("x([" + at + "]," + saerLit(q.expression) + ");");
+          else lines.push("v([" + at + "]," + saerLit(q.value) + "," + (q.isModified ? saerLit(q.name) : "0") + ");");
+        } catch (e1) {}
+      }
+    }
+    walk(fx, []);
+    var code = "if(!L.length) throw new Error('Выбери слой');\\nfor(var k=0;k<L.length;k++){\\n" +
+      "var e=L[k].property('ADBE Effect Parade').addProperty(" + saerLit(fx.matchName) + ");\\n" +
+      "var g=function(a){var r=e;for(var n=0;n<a.length;n++)r=r.property(a[n]);return r;};\\n" +
+      "var bad=[];var v=function(a,val,nm){try{g(a).setValue(val);}catch(z){if(nm)bad.push(nm);}};\\n" +
+      "var x=function(a,s){try{g(a).expression=s;}catch(z){}};\\n" + lines.join("\\n") + "\\nif(bad.length) throw new Error('Не перенеслись: '+bad.join(', '));\\n}";
+    return "OK|" + encodeURIComponent(fx.name) + "|" + encodeURIComponent(code);
+  } catch (e) { return "ERR"; }
+}
+
+function saerReadCurve() {
+  try {
+    var sp = app.project.activeItem.selectedProperties;
+    for (var i = 0; i < sp.length; i++) {
+      var p = sp[i], k = p.selectedKeys;
+      if (!k || k.length < 2 || k[1] !== k[0] + 1) continue;
+      var a = k[0], b = k[1];
+      if (p.keyOutInterpolationType(a) === KeyframeInterpolationType.HOLD) continue;
+      var va = p.keyValue(a), vb = p.keyValue(b), dt = p.keyTime(b) - p.keyTime(a), d = 0;
+      var spatial = p.propertyValueType === PropertyValueType.TwoD_SPATIAL || p.propertyValueType === PropertyValueType.ThreeD_SPATIAL;
+      if (spatial) { var q = 0; for (var n = 0; n < va.length; n++) q += Math.pow(vb[n] - va[n], 2); d = Math.sqrt(q); }
+      else if (typeof va === "number") d = vb - va;
+      else if (va instanceof Array) d = vb[0] - va[0];
+      var avg = d / dt;
+      if (!avg) continue;
+      var o = p.keyOutTemporalEase(a)[0], e = p.keyInTemporalEase(b)[0];
+      var x1 = o.influence / 100, x2 = 1 - e.influence / 100;
+      var y1 = o.speed / avg * x1, y2 = 1 - e.speed / avg * (1 - x2);
+      if (p.keyOutInterpolationType(a) === KeyframeInterpolationType.LINEAR) y1 = x1;
+      if (p.keyInInterpolationType(b) === KeyframeInterpolationType.LINEAR) y2 = x2;
+      return "OK|" + [x1, y1, x2, y2].join(",");
+    }
+  } catch (err) {}
+  return "ERR";
+}
+
+// toSource() in ExtendScript wraps strings and numbers in new String()/new Number()
+function saerLit(x) {
+  if (x instanceof Array) {
+    var a = [];
+    for (var i = 0; i < x.length; i++) a.push(saerLit(x[i]));
+    return "[" + a.join(",") + "]";
+  }
+  if (typeof x === "number" || typeof x === "boolean") return String(x);
+  return "decodeURIComponent(\\"" + encodeURIComponent(String(x)) + "\\")";
+}
+
+// One null per selected layer: same duration as the layer, placed on its anchor point, layer parented without moving
+function saerSimpleNull(c, L) {
+  var made = [], i;
+  for (i = 0; i < L.length; i++) {
+    var ly = L[i];
+    if (saerIsCameraLayer(ly) || saerIsLightLayer(ly) || ly.locked) continue;
+    var m = c.layers.addNull();
+    m.name = "Null " + ly.name;
+    m.threeDLayer = ly.threeDLayer;
+    if (ly.parent) m.setParentWithJump(ly.parent);
+    tr(m, "ADBE Anchor Point").setValue([50, 50, 0]);
+    tr(m, "ADBE Position").setValue(tr(ly, "ADBE Position").value);
+    m.startTime = 0;
+    m.inPoint = ly.inPoint;
+    m.outPoint = ly.outPoint;
+    m.moveBefore(ly);
+    ly.parent = m;
+    made.push(m);
+  }
+  if (!made.length) {
+    var n = c.layers.addNull();
+    n.name = "Null CTRL";
+    tr(n, "ADBE Anchor Point").setValue([50, 50]);
+    return;
+  }
+  for (i = 1; i <= c.numLayers; i++) c.layer(i).selected = false;
+  for (i = 0; i < made.length; i++) made[i].selected = true;
 }`;
 }
 
@@ -1408,7 +2051,6 @@ export function generateWindowsAhkScript(profiles: SaerProfile[]): string {
 
 export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   const serializedProfiles = JSON.stringify(profiles).replace(/<\/script>/gi, '<\\/script>');
-  const embeddedHostJsx = JSON.stringify(generateHostJsx()).replace(/<\/script>/gi, '<\\/script>');
   return `<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -1552,6 +2194,11 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   .ctx button span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ctx button:hover { background: var(--accent); color: #fff; }
   .ctx hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+  .undo-bar { position: fixed; left: 8px; right: 8px; bottom: 40px; z-index: 96; display: none; align-items: center; justify-content: space-between; gap: 8px; background: var(--surface); border: 1px solid var(--accent-hover); border-radius: 7px; padding: 6px 8px; font-size: 12px; box-shadow: 0 8px 20px rgba(0,0,0,0.5); }
+  .undo-bar.show { display: flex; }
+  .undo-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mod-row input { flex: 0 0 34%; min-width: 0; }
+  .mod-row textarea { flex: 1; min-width: 0; resize: vertical; }
   .hidden { display: none !important; }
   .bind-btn { flex-shrink: 0; padding: 6px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; font-size: 11px; box-shadow: var(--btn-highlight); }
   .bind-btn:hover { background: var(--surface-hover); }
@@ -1562,9 +2209,272 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   .accent-swatches { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   .accent-sw { width: 16px; height: 16px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.22); cursor: pointer; padding: 0; background: var(--surface); display: grid; place-items: center; font-size: 10px; color: var(--muted); }
   .accent-sw.on { outline: 2px solid #fff; outline-offset: 1px; }
+  /* Оформление 2.0 */
+  :root { --pop: 0 12px 32px rgba(0,0,0,0.45); --veil: rgba(140,140,140,0.14); --soft: rgba(38,128,235,0.2); }
+  html, body { font-size: 12px; line-height: 1.4; }
+  .app { padding: 8px; gap: 8px; }
+  button { font-family: inherit; }
+  button:focus-visible, input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 1px; }
+  [style*="font-size:9"], [style*="font-size:10"] { font-size: 11px !important; }
+  .header { background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 0; gap: 6px; }
+  .app.clean.on-panel .header { padding: 0; gap: 6px; }
+  .profile-btn { min-width: 0; height: 30px; padding: 0 10px; border-color: transparent; border-radius: 8px; font-size: 12.5px; box-shadow: none; }
+  .profile-btn:hover { border-color: transparent; }
+  .lib-dot { width: 8px; height: 8px; }
+  .nav-pills { order: 5; flex: 1 0 100%; border: 0; border-radius: 8px; padding: 3px; }
+  .nav-pill { flex: 1; border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  .nav-pill.on { background: var(--surface-hover); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.2); }
+  .icon-btn, .bind-btn { min-height: 28px; padding: 4px 10px; border-color: transparent; border-radius: 7px; font-size: 12px; box-shadow: none; }
+  .icon-btn.primary, .bind-btn.rec { border-color: transparent; box-shadow: none; }
+  .icon-btn.danger { color: #ec5d6b; border-color: transparent; }
+  .icon-btn.danger:hover { background: rgba(236,93,107,0.16); }
+  .header .icon-btn, .app.clean.on-panel #quickAddBtn, .app.clean.on-panel #settingsBtn { min-width: 30px; height: 30px; padding: 0 10px; border-color: transparent; border-radius: 8px; box-shadow: none; }
+  .app.clean.on-panel #quickAddBtn { background: var(--accent); color: #fff; font-size: 16px; }
+  .app.clean.on-panel #quickAddBtn:hover { background: var(--accent-hover); }
+  .header #settingsBtn, .app.clean.on-panel #settingsBtn { width: 30px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  #settingsBtn svg { width: 16px; height: 16px; display: block; }
+  input, select, textarea { min-height: 30px; border-radius: 7px; padding: 5px 9px; }
+  input:hover, select:hover, textarea:hover { border-color: var(--veil); }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent-hover); box-shadow: 0 0 0 2px var(--soft); }
+  input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+  input[type="range"] { min-height: 0; box-shadow: none; }
+  input[type="color"] { min-height: 0; }
+  #edAccentColor { width: 28px !important; height: 22px !important; }
+  #q { padding-left: 30px; background-repeat: no-repeat; background-position: 9px 50%; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' fill='none' stroke='%23929292' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='6' cy='6' r='4.2'/%3E%3Cpath d='M9.2 9.2L12.5 12.5'/%3E%3C/svg%3E"); }
+  #selModeBtn { min-height: 30px; }
+  .panel-tools { gap: 7px; }
+  .mods { gap: 8px; padding: 0 2px; }
+  #modHint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mod-keys { flex-shrink: 0; }
+  .mod-k { padding: 1px 7px; border-color: transparent; font-family: inherit; font-size: 11px; cursor: default; }
+  .mod-k.on { border-color: transparent; }
+  .sel-bar { background: var(--sub-bg); border-color: var(--accent-hover); border-radius: 9px; padding: 8px; gap: 7px; }
+  #selCountLbl, #edFxTitle, #edExprTitle, #edActTitle, #edScriptTitle, #edIconToggleBtn { color: var(--text) !important; font-size: 12px !important; }
+  .sec-bar { gap: 2px; padding-bottom: 0; }
+  .sec-tab { background: transparent; border-color: transparent; border-radius: 7px; padding: 4px 9px; font-size: 12px; }
+  .sec-tab.on { background: var(--surface-hover); border-color: transparent; color: var(--text); }
+  .grid, .sec-grid { gap: 6px; }
+  .grid { padding: 1px; }
+  .grid.grouped { gap: 14px; }
+  .sec-group { gap: 6px; }
+  .sec-hdr { font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+  .sec-hdr span:last-child { font-family: inherit; font-weight: 400; opacity: 1; }
+  .grid, .view { scrollbar-width: auto; }
+  .grid::-webkit-scrollbar, .view::-webkit-scrollbar { display: block; width: 6px; }
+  .grid::-webkit-scrollbar-thumb, .view::-webkit-scrollbar-thumb { background: rgba(140,140,140,0.4); border-radius: 6px; }
+  .grid-empty { grid-column: 1 / -1; padding: 32px 12px; text-align: center; color: var(--muted); }
+  .it { border-color: transparent; border-radius: 9px; box-shadow: none; padding-top: 3px; padding-bottom: 3px; }
+  .it:hover { border-color: var(--veil); box-shadow: inset 0 0 0 100px var(--veil); transform: none; }
+  .it:active { transform: scale(0.97); }
+  .it .ico { border-radius: 6px; box-shadow: none; }
+  .it:hover .ico { transform: none; }
+  .app:not(.icon-only) .it .accent-bar { position: absolute; left: 2px; top: 50%; height: 16px; margin-top: -8px; }
+  .it .lbl-row { flex-wrap: wrap; gap: 1px 4px; }
+  .it .lbl { flex: 0 1 auto; max-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--btn-lines, 2); white-space: normal; word-break: break-word; line-height: 1.2; }
+  .it .badge-pill { border-radius: 4px; padding: 1px 4px; font-family: inherit; font-size: 10px; }
+  .it .sub { font-family: inherit; font-size: 11px; }
+  .it.has-mods::after { top: 4px; right: 4px; width: 4px; height: 4px; border-radius: 50%; }
+  .it.mod-active, .it.sel-on { background: var(--soft); border-color: var(--accent-hover); box-shadow: none; }
+  .it.drop-target { background: var(--soft); }
+  .it .sel-chk { top: 2px; right: 2px; }
+  .settings-bar { background: var(--header-bg); border-radius: 10px; padding: 10px; gap: 9px; box-shadow: var(--pop); }
+  .settings-bar .icon-btn { padding: 3px 8px !important; }
+  .settings-bar select { font-size: 12px !important; padding: 4px 8px !important; }
+  .size-step { width: 28px; padding: 0 !important; }
+  .chk-row { min-height: 22px; font-size: 12px; }
+  .chk-row input { -webkit-appearance: none; appearance: none; position: relative; flex: none; width: 30px; height: 18px; min-height: 0; border-radius: 9px; background: var(--slider-track); transition: background .14s; }
+  .chk-row input::before { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.35); transition: transform .14s; }
+  .chk-row input:checked { background: var(--accent); }
+  .chk-row input:checked::before { transform: translateX(12px); }
+  .card { border-color: transparent; border-radius: 10px; padding: 11px; gap: 9px; box-shadow: none; }
+  .card strong { font-size: 13px; }
+  .field-lbl { font-size: 12px; opacity: 1; margin-top: 3px; }
+  .lbl-sm { font-size: 12px; }
+  .fx-box, .expr-box, .act-box, .script-box, .appear-box, .adv-box { background: var(--sub-bg); border-color: var(--border); border-radius: 9px; padding: 9px; gap: 8px; }
+  .fx-item { border-color: transparent; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+  .fx-item .fx-cat { font-family: inherit; font-size: 11px; }
+  .qb { min-height: 24px; background: var(--surface); border-color: transparent; border-radius: 6px; padding: 3px 8px; color: var(--text); font-family: inherit; font-size: 11px; }
+  .adv-toggle { min-height: 32px; background: var(--surface); border-color: transparent; border-radius: 7px; padding: 6px 10px; font-size: 12px; }
+  .btn-preview { min-height: 30px; border-color: transparent; border-radius: 8px; padding: 4px 9px; font-size: 12px; }
+  .btn-preview .ico { width: 18px; height: 18px; border-radius: 5px; }
+  .style-pills { border: 0; border-radius: 7px; }
+  .style-pill { border-radius: 5px; padding: 3px 9px; font-size: 11px; }
+  .style-pill.on { background: var(--surface-hover); color: var(--text); }
+  .icon-grid { grid-template-columns: repeat(auto-fill, minmax(30px, 1fr)); gap: 4px; max-height: 142px; }
+  .icon-opt { height: 30px; background: var(--surface); border-color: transparent; border-radius: 7px; font-size: 10px; }
+  .icon-opt.on { background: var(--soft); color: var(--text); }
+  .icon-opt svg { width: 16px; height: 16px; }
+  .accent-swatches { gap: 6px; padding-left: 3px; }
+  .lib-sw { margin: 0 1px; }
+  .lbl-sm + .lib-sw { margin-left: 5px; }
+  #edAppearBox > .row-between { flex-wrap: wrap; }
+  #edIconToggleBtn { white-space: nowrap; }
+  .accent-sw, .lib-sw { width: 18px; height: 18px; border-radius: 50%; }
+  .accent-sw.on, .lib-sw.on { outline: none; box-shadow: 0 0 0 1px var(--header-bg), 0 0 0 3px var(--text); }
+  #viewEditor .card > .row:last-child { position: sticky; bottom: 0; z-index: 2; margin: 0 -11px -11px; padding: 9px 11px 11px; background: var(--header-bg); border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; }
+  #edSaveBtn { min-height: 32px; }
+  .footer { background: transparent; border: 0; border-radius: 0; padding: 0 2px; gap: 8px; font-size: 11px; }
+  #msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #cnt { flex-shrink: 0; font-family: inherit !important; }
+  .undo-bar, .err-toast { border-radius: 9px; padding: 8px 10px; font-size: 12px; box-shadow: var(--pop); }
+  .undo-bar { border-color: var(--border); }
+  .ctx { background: var(--surface); border-color: var(--border); border-radius: 10px; padding: 5px; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: var(--pop); }
+  .ctx button { border-radius: 6px; padding: 7px 9px; }
+  .recent { display: flex; align-items: center; gap: 7px; padding: 0 2px; }
+  .recent-lbl { flex: none; font-size: 11px; color: var(--muted); }
+  .recent-list { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; }
+  .rc { display: flex; align-items: center; gap: 5px; flex: none; max-width: 130px; height: 26px; padding: 0 8px 0 4px; background: var(--surface); border: 0; border-radius: 7px; color: var(--text); font-size: 11px; cursor: pointer; }
+  .rc:hover { background: var(--surface-hover); }
+  .rc .ico { display: grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; }
+  .rc .ico svg { width: 72%; height: 72%; display: block; }
+  .rc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .app.icon-only .rc { padding: 0 4px; }
+  .app.icon-only .rc span { display: none; }
+  .it.enter-hit { outline: 1px solid var(--accent-hover); }
+  @media (max-width: 290px) { #modHint { display: none; } .mods { justify-content: flex-end; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+  .ver-list { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; padding-top: 4px; border-top: 1px solid var(--border); }
+  .ver-group { display: flex; flex-direction: column; gap: 3px; }
+  .ver-group-lbl { font-size: 10px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 2px; }
+  .ver-row { display: flex; align-items: center; gap: 5px; padding: 4px 6px; border-radius: 6px; background: var(--surface); border: 1px solid transparent; }
+  .ver-row:hover { border-color: var(--border); background: var(--surface-hover); }
+  .ver-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .ver-name { font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ver-sub { font-size: 10px; color: var(--muted); font-family: Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ver-empty { font-size: 10.5px; color: var(--muted); text-align: center; padding: 6px 0; }
+  html[data-skin="launcher"] { --bg:#0e131b !important; --header-bg:#121a26 !important; --surface:rgba(255,255,255,0.055) !important; --surface-hover:rgba(120,175,235,0.15) !important;
+    --input-bg:rgba(6,10,16,0.65) !important; --sub-bg:#101722 !important; --border:rgba(255,255,255,0.11) !important; --text:#f1f5fa !important; --muted:#8f9bab !important;
+    --accent:#3d7fc4 !important; --accent-hover:#5598d8 !important; --soft:rgba(61,127,196,0.28); }
+  html[data-skin="launcher"] body { background: radial-gradient(60% 34% at 18% 0%, rgba(70,170,220,0.28), transparent 70%), radial-gradient(45% 45% at 78% 4%, rgba(75,105,210,0.26), transparent 70%), linear-gradient(180deg,#152238,#0e131b 55%,#0b0e14) !important; }
+  html[data-skin="launcher"] .app { position: relative; padding: 10px 56px 10px 10px; background: transparent; }
+  html[data-skin="launcher"] .app::after { content:""; position:absolute; right:7px; top:50%; width:42px; height:184px; margin-top:-92px; border:1px solid var(--border); border-radius:16px; background:rgba(12,18,28,0.8); box-shadow:0 8px 24px rgba(0,0,0,0.4); }
+  html[data-skin="launcher"] .app .header #navPills, html[data-skin="launcher"] .app.clean.on-panel #navPills { display:flex !important; flex-direction:column; position:absolute; z-index:2; right:11px; top:50%; margin-top:-86px; width:34px; padding:0; gap:4px; background:transparent; border:0; }
+  html[data-skin="launcher"] .app .header .nav-pill { flex:none; width:34px; height:34px; padding:0; font-size:0; border-radius:10px; position:relative; }
+  html[data-skin="launcher"] .nav-pill::before, html[data-skin="launcher"] #quickAddBtn::before { content:""; position:absolute; top:8px; left:8px; width:18px; height:18px; background:currentColor; -webkit-mask: var(--i) center/contain no-repeat; }
+  html[data-skin="launcher"] #navPanelPill { --i: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M4%2011l8-7%208%207v9h-5v-6H9v6H4z%27/%3E%3C/svg%3E"); }
+  html[data-skin="launcher"] #navLibsPill { --i: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M5%204h14v16H5zM8%208h8M8%2012h8M8%2016h5%27/%3E%3C/svg%3E"); }
+  html[data-skin="launcher"] #quickAddBtn { --i: url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20viewBox%3D%270%200%2024%2024%27%20fill%3D%27none%27%20stroke%3D%27black%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%3E%3Cpath%20d%3D%27M12%205v14M5%2012h14%27/%3E%3C/svg%3E"); }
+  html[data-skin="launcher"] .app .header .nav-pill.on { background:rgba(120,175,235,0.18); color:#cfe4fa; box-shadow: inset 0 0 0 1px rgba(120,175,235,0.28); }
+  html[data-skin="launcher"] .app .header #quickAddBtn, html[data-skin="launcher"] .app .header #settingsBtn { position:absolute !important; z-index:2; right:11px; top:50%; width:34px !important; min-width:34px; height:34px; padding:0 !important; border-radius:10px; }
+  html[data-skin="launcher"] .app .header #quickAddBtn { margin-top:8px; font-size:0 !important; background:linear-gradient(120deg,#5aa0dc,#2a5f98) !important; color:#fff !important; }
+  html[data-skin="launcher"] .app .header #settingsBtn { margin-top:50px; background:transparent; color:var(--muted); }
+  html[data-skin="launcher"] .app .header #settingsBtn:hover { color:#fff; background:var(--surface-hover); }
+  html[data-skin="launcher"] .app .header .profile-btn { height:38px; padding:0 12px; font-size:15px; font-weight:800; border:1px solid var(--border); border-radius:12px; }
+  html[data-skin="launcher"] .it { border:1px solid var(--border); border-radius:12px; transition: background .12s, border-color .12s; }
+  html[data-skin="launcher"] .it:hover { border-color:#3d7fc4; box-shadow:0 0 0 1px rgba(61,127,196,0.35), 0 6px 18px rgba(30,80,140,0.3); }
+  html[data-skin="launcher"] .sec-hdr { font-size:13px; font-weight:800; color:var(--text); }
+  html[data-skin="launcher"] .icon-btn.primary { background:linear-gradient(120deg,#5aa0dc,#2a5f98); color:#fff; }
+  html[data-skin="launcher"] input, html[data-skin="launcher"] select, html[data-skin="launcher"] textarea { border:1px solid var(--border); border-radius:10px; }
+  html[data-skin="launcher"] select option { background:#121a26; }
+  html[data-skin="launcher"] .settings-bar, html[data-skin="launcher"] .card, html[data-skin="launcher"] .ctx { border:1px solid var(--border); border-radius:14px; }
+  html[data-skin="launcher"] .settings-bar, html[data-skin="launcher"] .ctx { background:#121a26 !important; }
+  html[data-skin="launcher"] input[type="checkbox"] { accent-color:#3d7fc4; }
+  html[data-skin="launcher"] input[type="range"] { accent-color:#7ed04a; }
+  html[data-skin="launcher"] .grid, html[data-skin="launcher"] .sec-grid { gap:8px; }
+  html[data-skin="launcher"] .app .it { flex-direction:column; align-items:flex-start; justify-content:space-between; text-align:left; gap:8px; min-height:calc(var(--btn-h, 30px) + 46px); padding:10px; border:1px solid var(--border); border-radius:14px; background-image:linear-gradient(160deg,rgba(140,190,240,0.13),rgba(255,255,255,0) 60%) !important; box-shadow:inset 0 1px 0 rgba(255,255,255,0.06); }
+  html[data-skin="launcher"] .app .it:hover { border-color:#4a92d4 !important; transform:translateY(-1px); box-shadow:0 0 0 1px rgba(74,146,212,0.4), 0 8px 20px rgba(30,85,150,0.35); }
+  html[data-skin="launcher"] .app .it:active { transform:scale(0.97); }
+  html[data-skin="launcher"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 14px); height:calc(var(--btn-ico, 16px) + 14px); border-radius:10px; box-shadow:inset 0 0 0 1px rgba(255,255,255,0.14); }
+  html[data-skin="launcher"] .app .it .ico svg { width:58%; height:58%; }
+  html[data-skin="launcher"] .app .it .txt { flex:none; width:100%; }
+  html[data-skin="launcher"] .app .it .lbl { font-weight:800; }
+  html[data-skin="launcher"] .app .it .accent-bar { position:absolute; top:12px; right:10px; width:18px; height:3px; }
+  html[data-skin="launcher"] .app .it.sel-on, html[data-skin="launcher"] .app .it.mod-active { border-color:#5aa0dc !important; background-color:rgba(61,127,196,0.28) !important; }
+  html[data-skin="launcher"] .app.icon-only .it { align-items:center; justify-content:center; min-height:calc(var(--btn-ico, 16px) + 34px); }
+  html[data-skin="launcher"] .app.icon-only .it .accent-bar { top:5px; left:50%; right:auto; width:14px; height:3px; margin-left:-7px; border-radius:3px; }
+  html[data-skin="manga"] { --bg:#0a0a0a !important; --header-bg:#1c1c1e !important; --surface:#252527 !important; --surface-hover:#323235 !important; --input-bg:#161617 !important; --sub-bg:#1c1c1e !important; --border:#353538 !important; --text:#d6d6d8 !important; --muted:#8a8a8e !important; --accent:#f26c0d !important; --accent-hover:#ff8126 !important; --soft:rgba(242,108,13,0.22); }
+  html[data-skin="manga"] .app .header { background:#252527; border-radius:8px; padding:6px; }
+  html[data-skin="manga"] .app .header .profile-btn { font-size:13px; background:#1c1c1e; }
+  html[data-skin="manga"] .app .header #quickAddBtn { background:#f26c0d !important; color:#fff !important; }
+  html[data-skin="manga"] .app .header .nav-pills { background:transparent; padding:0; border-bottom:1px solid var(--border); border-radius:0; }
+  html[data-skin="manga"] .app .header .nav-pill.on { background:transparent; box-shadow:inset 0 -2px 0 #f26c0d; border-radius:0; color:#fff; }
+  html[data-skin="manga"] .app .view { background:#1c1c1e; border-radius:8px; padding:8px; }
+  html[data-skin="manga"] .app .grid, html[data-skin="manga"] .app .sec-grid { gap:8px; }
+  html[data-skin="manga"] .app .it { min-height:calc(var(--btn-h, 30px) + 14px); padding:6px 8px 9px; gap:8px; border-radius:6px; }
+  html[data-skin="manga"] .app .it:hover { border-color:#f26c0d !important; }
+  html[data-skin="manga"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 10px); height:calc(var(--btn-ico, 16px) + 10px); border-radius:5px; }
+  html[data-skin="manga"] .app .it .lbl { font-weight:600; }
+  html[data-skin="manga"] .app .it .accent-bar { position:absolute; left:8px; bottom:3px; width:38%; height:3px; }
+  html[data-skin="manga"] .sec-hdr { font-size:14px; color:#e4e4e6; }
+  html[data-skin="manga"] .icon-btn.primary { background:#f26c0d; color:#fff; }
+  html[data-skin="manga"] .settings-bar, html[data-skin="manga"] .ctx { background:#2c2c2e !important; border-radius:8px; }
+  html[data-skin="manga"] input[type="checkbox"], html[data-skin="manga"] input[type="range"] { accent-color:#f26c0d; }
+  html[data-skin="timeline"] { --bg:#17131f !important; --header-bg:#201a2c !important; --surface:#261f34 !important; --surface-hover:#332946 !important; --input-bg:#110e18 !important; --sub-bg:#1c1727 !important; --border:#3a304f !important; --text:#f4eefc !important; --muted:#a797c0 !important; --accent:#8f6bff !important; --accent-hover:#a88bff !important; --soft:rgba(143,107,255,0.25); }
+  html[data-skin="timeline"] body { background:linear-gradient(165deg,#261c3d,#17131f 45%,#14121b) !important; }
+  html[data-skin="timeline"] .app { background:transparent; }
+  html[data-skin="timeline"] .app .header .profile-btn { height:36px; font-size:14px; border:1px solid var(--border); }
+  html[data-skin="timeline"] .app .header #quickAddBtn { background:linear-gradient(120deg,#ff7a7a,#8f6bff) !important; color:#fff !important; }
+  html[data-skin="timeline"] .app .header .nav-pills { background:var(--input-bg); border-radius:10px; }
+  html[data-skin="timeline"] .app .header .nav-pill.on { background:var(--surface-hover); color:#fff; box-shadow:inset 0 -2px 0 #ff7a7a; }
+  html[data-skin="timeline"] .app .grid, html[data-skin="timeline"] .app .sec-grid { gap:7px; }
+  html[data-skin="timeline"] .app .it { min-height:calc(var(--btn-h, 30px) + 10px); padding-left:14px; gap:8px; border:1px solid var(--border); border-left:4px solid #8f6bff; border-radius:4px 10px 10px 4px; }
+  html[data-skin="timeline"] .app .it:hover { transform:translateX(2px); background-color:var(--surface-hover); }
+  html[data-skin="timeline"] .app .it .accent-bar { position:absolute; left:-4px; top:-1px; bottom:-1px; width:4px; height:auto; border-radius:4px 0 0 4px; }
+  html[data-skin="timeline"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 8px); height:calc(var(--btn-ico, 16px) + 8px); border-radius:50%; }
+  html[data-skin="timeline"] .app .it .lbl { font-weight:600; }
+  html[data-skin="timeline"] .sec-hdr { font-size:13px; color:#cbb9ff; border-bottom:1px solid var(--border); padding-bottom:3px; }
+  html[data-skin="timeline"] .icon-btn.primary { background:linear-gradient(120deg,#ff7a7a,#8f6bff); color:#fff; }
+  html[data-skin="timeline"] .settings-bar, html[data-skin="timeline"] .ctx { background:#201a2c !important; border-radius:12px; }
+  html[data-skin="timeline"] input[type="checkbox"], html[data-skin="timeline"] input[type="range"] { accent-color:#8f6bff; }
+  html[data-skin="classic2"] .app .header { background:var(--header-bg); border:1px solid var(--border); border-radius:12px; padding:6px; }
+  html[data-skin="classic2"] .app .header .profile-btn { font-weight:700; background:var(--input-bg); }
+  html[data-skin="classic2"] .app .header #quickAddBtn { background:var(--accent) !important; color:#fff !important; }
+  html[data-skin="classic2"] .app .header .nav-pills { background:var(--input-bg); border-radius:9px; }
+  html[data-skin="classic2"] .app .header .nav-pill.on { background:var(--accent); color:#fff; }
+  html[data-skin="classic2"] .app .grid, html[data-skin="classic2"] .app .sec-grid { gap:7px; }
+  html[data-skin="classic2"] .app .it { min-height:calc(var(--btn-h, 30px) + 12px); gap:8px; padding-left:6px; border:1px solid var(--border); border-radius:10px; box-shadow:inset 0 1px 0 rgba(255,255,255,0.07), 0 2px 0 rgba(0,0,0,0.35); }
+  html[data-skin="classic2"] .app .it::before { content:""; position:absolute; left:12px; right:12px; bottom:-1px; height:2px; border-radius:2px; background:var(--accent); transform:scaleX(0); transition:transform .18s; }
+  html[data-skin="classic2"] .app .it:hover { border-color:var(--accent) !important; transform:translateY(-1px); }
+  html[data-skin="classic2"] .app .it:hover::before { transform:scaleX(1); }
+  html[data-skin="classic2"] .app .it:active { transform:translateY(2px); box-shadow:none; }
+  html[data-skin="classic2"] .app .it .ico { width:calc(var(--btn-ico, 16px) + 12px); height:calc(var(--btn-ico, 16px) + 12px); border-radius:8px; box-shadow:var(--ico-ring); }
+  html[data-skin="classic2"] .app .it .lbl { font-weight:600; }
+  html[data-skin="classic2"] .app .it .accent-bar { position:absolute; right:7px; top:7px; width:5px; height:5px; border-radius:50%; }
+  html[data-skin="classic2"] .app .it.has-mods::after { top:auto; bottom:5px; right:7px; }
+  html[data-skin="classic2"] .app .sec-hdr { display:flex; align-items:center; gap:8px; color:var(--text); font-size:12px; font-weight:700; }
+  html[data-skin="classic2"] .app .sec-hdr::after { content:""; order:1; flex:1; height:1px; background:var(--border); }
+  html[data-skin="classic2"] .app .sec-hdr span:last-child { order:2; }
+  html[data-skin="classic2"] .app .settings-bar, html[data-skin="classic2"] .app .ctx { border:1px solid var(--border); border-radius:12px; }
+  html[data-skin="classic2"] .app .icon-btn.primary { background:var(--accent); color:#fff; }
+  .sx-pop { position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:10px; }
+  .sx-pop.hidden { display:none; }
+  .sx-box { width:300px; max-height:100%; overflow-y:auto; background:var(--header-bg); border:1px solid var(--border); border-radius:10px; padding:8px; }
+  .sx-ease { display:grid; grid-template-columns:repeat(5,1fr); gap:4px; }
+  .sx-ease button { height:46px; min-width:0; padding:3px; background:var(--input-bg); border:1px solid var(--border); border-radius:6px; cursor:pointer; color:var(--text); font-size:20px; }
+  .sx-ease button:hover, .sx-tile:hover { border-color:var(--accent-hover); }
+  .sx-ease svg { width:100%; height:100%; display:block; }
+  .sx-hint { margin-top:6px; font-size:11px; color:var(--muted); }
+  .sx-tile { display:flex; align-items:center; justify-content:center; gap:6px; min-height:var(--btn-h,30px); background:var(--surface); border:1px solid var(--border); border-radius:8px; color:var(--text); font:600 var(--btn-font,11px) inherit; cursor:pointer; }
+  .app.icon-only .sx-tile span { display:none; }
+  .sx-box { max-width:100%; }
+  .sx-head, .sx-row, .sx-size { display:flex; align-items:center; gap:4px; margin-bottom:6px; }
+  .sx-head b { flex:1; } .sx-size { font-size:11px; color:var(--muted); } .sx-size input { flex:1; }
+  .sx-ease button { height:auto; aspect-ratio:1; }
+  #sxInstant.hidden, #sxPresets.hidden { display:none; }
+  #sxEd { width:100%; display:block; margin-bottom:6px; touch-action:none; background:var(--input-bg); border-radius:6px; }
+  #sxNum { flex:1; min-width:0; text-align:center; user-select:text; }
+  #sxGo { flex:1; }
 </style>
 </head>
 <body>
+<div class="sx-pop hidden" id="apPop"><div class="sx-box" style="width:210px">
+  <div class="sx-head"><b>Опорная точка</b></div>
+  <div id="apGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:6px"></div>
+  <button type="button" class="icon-btn" id="apCenter" style="width:100%">Слой в центр кадра</button>
+</div></div>
+<div class="sx-pop hidden" id="sxPop"><div class="sx-box" id="sxBox">
+  <div class="sx-head"><b id="sxTitle">Пресеты кривых</b><button type="button" class="icon-btn" id="sxMode">Instant Curve →</button></div>
+  <label class="sx-size">Размер <input type="range" id="sxSize" min="180" max="600" step="10" value="300"></label>
+  <div id="sxPresets">
+    <div class="sx-ease" id="sxEase"></div>
+    <div class="sx-hint">+ сохраняет кривую с выделенных ключей. Правый клик: кнопка в панель. Alt+клик: удалить свою.</div>
+  </div>
+  <div id="sxInstant" class="hidden">
+    <svg id="sxEd" viewBox="-6 -56 112 212"></svg>
+    <div class="sx-row"><input id="sxNum" spellcheck="false"><button type="button" class="icon-btn" id="sxCopy">Copy</button><button type="button" class="icon-btn" id="sxPaste">Paste</button></div>
+    <div class="sx-row"><button type="button" class="icon-btn primary" id="sxGo">Применить кривую</button><button type="button" class="icon-btn" id="sxSave">В пресеты</button></div>
+  </div>
+</div></div>
 <div class="app on-panel" id="root">
   <!-- Header -->
   <div class="header">
@@ -1577,7 +2487,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       <button class="nav-pill" data-view="libs" id="navLibsPill">Библиотеки</button>
     </div>
     <button class="icon-btn primary" id="quickAddBtn" title="Добавить новую кнопку">+ Кнопка</button>
-    <button class="icon-btn" id="settingsBtn" title="Настройки вида и размера">⚙</button>
+    <button class="icon-btn" id="settingsBtn" title="Настройки вида и размера" aria-label="Настройки"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h6M12 4.5h2M2 11.5h2M8 11.5h6"/><circle cx="10" cy="4.5" r="1.9"/><circle cx="6" cy="11.5" r="1.9"/></svg></button>
   </div>
 
   <!-- Settings Popover -->
@@ -1623,14 +2533,42 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
         <option value="dark" id="optThemeDark">AE Тёмный</option>
       </select>
     </div>
+    <div class="row-between">
+      <span class="lbl-sm">Тема оформления</span>
+      <select id="skinSel" style="width:auto;padding:3px 6px;font-size:10.5px">
+        <option value="classic">Классика</option>
+        <option value="classic2">Классика v2 (тест)</option>
+        <option value="launcher">Лаунчер (тест)</option>
+        <option value="manga">MangaLib (тест)</option>
+        <option value="timeline">Таймлайн (тест)</option>
+      </select>
+    </div>
+    <div style="border-top:1px solid var(--border);padding-top:5px;display:flex;flex-direction:column;gap:4px">
+      <div class="row-between">
+        <span class="lbl-sm" id="lblBackup">Версии и бэкапы</span>
+        <span class="lbl-sm" id="panelVerBadge" style="font-family:Consolas,monospace">${SAER_DISPLAY_VERSION} · #${SAER_HOST_VER}</span>
+      </div>
+      <div class="row" style="gap:4px">
+        <button type="button" class="icon-btn" id="bakNowBtn" style="flex:1;padding:3px 5px;font-size:10.5px">+ Версия</button>
+        <button type="button" class="icon-btn" id="verToggleBtn" style="flex:1;padding:3px 5px;font-size:10.5px">История ▾</button>
+        <button type="button" class="icon-btn" id="bakRestoreBtn" style="padding:3px 6px;font-size:10.5px">Импорт</button>
+        <button type="button" class="icon-btn" id="bakFolderBtn" style="padding:3px 6px;font-size:10.5px">Папка</button>
+      </div>
+      <div class="row hidden" id="verSaveRow" style="gap:4px">
+        <input id="verLabelInput" maxlength="40" placeholder="Имя версии (например: Перед монтажом)" style="flex:1;padding:3px 6px;font-size:10.5px" />
+        <button type="button" class="icon-btn primary" id="verSaveConfirmBtn" style="padding:3px 8px;font-size:10.5px">OK</button>
+      </div>
+      <div class="ver-list hidden" id="verList"></div>
+    </div>
   </div>
 
   <!-- VIEW 1: PANEL -->
   <div class="view" id="viewPanel">
+    
     <div class="panel-tools" id="panelTools">
       <div class="row">
         <input id="q" placeholder="Поиск кнопок..." style="flex:1;min-width:0" />
-        <button type="button" class="icon-btn" id="selModeBtn" title="Выделить несколько кнопок и кинуть в другую библиотеку">☑ Выбрать</button>
+        <button type="button" class="icon-btn" id="selModeBtn" title="Выделить несколько кнопок и кинуть в другую библиотеку">Выбрать</button>
       </div>
       <div class="sel-bar hidden" id="selBar">
         <div class="row-between">
@@ -1658,6 +2596,10 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
           <span class="mod-k" id="kAlt">Alt</span>
           <span class="mod-k" id="kCtrl">Ctrl</span>
         </div>
+      </div>
+      <div class="recent hidden" id="recentRow">
+        <span class="recent-lbl" id="recentLbl">Недавние</span>
+        <div class="recent-list" id="recentList"></div>
       </div>
     </div>
     <div class="sec-bar hidden" id="sectionBar"></div>
@@ -1724,7 +2666,8 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       <span class="field-lbl" id="edValLbl">3. MatchName эффекта</span>
       <div class="row">
         <input type="color" id="edColorPicker" class="hidden" value="#000000" />
-        <textarea id="edVal" rows="2" placeholder="Значение, выражение или matchName эффекта"></textarea>
+        <button type="button" class="icon-btn" id="sxFxBtn" style="width:100%">Взять эффект с настройками</button>
+      <textarea id="edVal" rows="2" placeholder="Значение, выражение или matchName эффекта"></textarea>
       </div>
       <div class="row" id="edPickRow">
         <button type="button" class="icon-btn" id="edPickFileBtn" style="flex:1">Выбрать файл в AE (.ffx/.aep/.glb)</button>
@@ -1768,9 +2711,9 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
         </div>
         <div class="quick-binds" id="edQuickBinds"></div>
         <span class="lbl-sm" id="edModsLbl">Другое действие при удержании Shift / Alt / Ctrl:</span>
-        <input id="edShift" placeholder="Shift + клик (значение)" />
-        <input id="edAlt" placeholder="Alt + клик (значение)" />
-        <input id="edCtrl" placeholder="Ctrl + клик (значение)" />
+        <div class="row mod-row"><input id="edShiftLbl" /><textarea id="edShift" rows="1"></textarea></div>
+        <div class="row mod-row"><input id="edAltLbl" /><textarea id="edAlt" rows="1"></textarea></div>
+        <div class="row mod-row"><input id="edCtrlLbl" /><textarea id="edCtrl" rows="1"></textarea></div>
       </div>
       <div class="row">
         <button type="button" class="icon-btn danger hidden" id="edDelBtn">Удалить</button>
@@ -1805,13 +2748,13 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
 </div>
 
 <div class="err-toast" id="errToast"></div>
+<div class="undo-bar" id="undoBar" role="status"><span id="undoTxt"></span><button type="button" class="icon-btn primary" id="undoBtn"></button></div>
 <div class="ctx" id="ctx"></div>
 <input type="file" id="saerFileInput" accept=".saer,.json" style="display:none" />
 
 <script>
 (function(){
   var DEFAULT_PROFILES = ${serializedProfiles};
-  var HOST_JSX_SRC = ${embeddedHostJsx};
   var FALLBACK_AE_EFFECTS = [
     ['Drop Shadow', 'ADBE Drop Shadow', 'Perspective'],
     ['Glow', 'ADBE Glo2', 'Stylize'],
@@ -1888,7 +2831,32 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     ['terminal', 'Код', 'Terminal'],
     ['eye', 'Глаз', 'Eye'],
     ['lock', 'Замок', 'Lock'],
-    ['bookmark', 'Маркер', 'Bookmark']
+    ['bookmark', 'Маркер', 'Bookmark'],
+    ['music', 'Музыка', 'Music'],
+    ['mic', 'Микрофон', 'Mic'],
+    ['volume', 'Звук', 'Volume'],
+    ['play', 'Старт', 'Play'],
+    ['pause', 'Пауза', 'Pause'],
+    ['clock', 'Время', 'Clock'],
+    ['key', 'Ключ', 'Key'],
+    ['plus', 'Плюс', 'Plus'],
+    ['check', 'Галочка', 'Check'],
+    ['trash', 'Корзина', 'Trash'],
+    ['download', 'Скачать', 'Download'],
+    ['upload', 'Загрузить', 'Upload'],
+    ['search', 'Поиск', 'Search'],
+    ['link', 'Связь', 'Link'],
+    ['drop', 'Капля', 'Drop'],
+    ['circle', 'Круг', 'Circle'],
+    ['triangle', 'Треугольник', 'Triangle'],
+    ['globe', 'Глобус', 'Globe'],
+    ['cloud', 'Облако', 'Cloud'],
+    ['moon', 'Луна', 'Moon'],
+    ['gift', 'Подарок', 'Gift'],
+    ['user', 'Человек', 'User'],
+    ['chat', 'Диалог', 'Chat'],
+    ['arrow', 'Стрелка', 'Arrow'],
+    ['mouse', 'Курсор', 'Mouse']
   ];
 
   function getIconSvgById(id) {
@@ -1929,6 +2897,31 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       case 'eye': return svgWrap('<circle cx="8" cy="8" r="2.2"/><path d="M2.2 8c1.5-3 3.7-4.5 5.8-4.5s4.3 1.5 5.8 4.5c-1.5 3-3.7 4.5-5.8 4.5S3.7 11 2.2 8z"/>');
       case 'lock': return svgWrap('<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>');
       case 'bookmark': return svgWrap('<path d="M4 2.5h8v11l-4-2.8-4 2.8z"/>');
+      case 'music': return svgWrap('<path d="M6 12V4l7-1.5v8M6 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM13 10.5a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"/>');
+      case 'mic': return svgWrap('<path d="M6 3.5a2 2 0 0 1 4 0V8a2 2 0 0 1-4 0zM3.5 8a4.5 4.5 0 0 0 9 0M8 12.5V14.5"/>');
+      case 'volume': return svgWrap('<path d="M2.5 6h2.5l3-3v10l-3-3H2.5zM10.5 5.5a3.5 3.5 0 0 1 0 5"/>');
+      case 'play': return svgWrap('<path d="M5 3l8 5-8 5z"/>');
+      case 'pause': return svgWrap('<path d="M5 3v10M11 3v10"/>');
+      case 'clock': return svgWrap('<path d="M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM8 4.5V8l2.5 1.5"/>');
+      case 'key': return svgWrap('<path d="M8 2l5 6-5 6-5-6z"/>');
+      case 'plus': return svgWrap('<path d="M8 3v10M3 8h10"/>');
+      case 'check': return svgWrap('<path d="M3 8.5l3.5 3.5L13 4.5"/>');
+      case 'trash': return svgWrap('<path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.5 9h6l.5-9"/>');
+      case 'download': return svgWrap('<path d="M8 2.5v8M4.5 7L8 10.5 11.5 7M3 13.5h10"/>');
+      case 'upload': return svgWrap('<path d="M8 10.5v-8M4.5 6L8 2.5 11.5 6M3 13.5h10"/>');
+      case 'search': return svgWrap('<path d="M11 7A4 4 0 1 1 3 7a4 4 0 0 1 8 0zM10 10l3.5 3.5"/>');
+      case 'link': return svgWrap('<path d="M6.5 9.5l3-3M7 4.5l1.5-1.500a2.800 2.800 0 0 1 4 4L11 8.500M9 11.500L7.500 13a2.800 2.800 0 0 1-4-4L5 7.500"/>');
+      case 'drop': return svgWrap('<path d="M8 2s4.5 5 4.500 7.500a4.500 4.500 0 0 1-9 0C3.500 7 8 2 8 2z"/>');
+      case 'circle': return svgWrap('<path d="M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0z"/>');
+      case 'triangle': return svgWrap('<path d="M8 2.500L14 13H2z"/>');
+      case 'globe': return svgWrap('<path d="M14 8A6 6 0 1 1 2 8a6 6 0 0 1 12 0zM2 8h12M8 2c2.500 3 2.500 9 0 12M8 2c-2.500 3-2.500 9 0 12"/>');
+      case 'cloud': return svgWrap('<path d="M4.500 12.500a3 3 0 0 1 0-6 4 4 0 0 1 7.500 1 2.500 2.500 0 0 1 0 5z"/>');
+      case 'moon': return svgWrap('<path d="M13 9.500A5.500 5.500 0 0 1 6.500 3a5.500 5.500 0 1 0 6.500 6.500z"/>');
+      case 'gift': return svgWrap('<path d="M2.500 6h11v2.500h-11zM3.500 8.500v5h9v-5M8 6v7.500M8 6C4 6 4.500 1.500 8 6c3.500-4.500 4-0 0 0"/>');
+      case 'user': return svgWrap('<path d="M10.500 5a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0zM3 14c0-6 10-6 10 0"/>');
+      case 'chat': return svgWrap('<path d="M2.500 3h11v8H7l-3.500 2.500V11h-1z"/>');
+      case 'arrow': return svgWrap('<path d="M2.500 8h11M9.500 4l4 4-4 4"/>');
+      case 'mouse': return svgWrap('<path d="M4 2.500l8.500 6-4 .500 2 4-2 1-2-4-2.500 2.500z"/>');
       default: return '';
     }
   }
@@ -1969,6 +2962,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     if (vl === 'split') return { svg: svgWrap('<circle cx="4.5" cy="11.5" r="1.7"/><circle cx="11.5" cy="11.5" r="1.7"/><path d="M5.6 10.2L12.5 2.5M10.4 10.2L3.5 2.5"/>'), color: '#f472b6', bg: 'rgba(244,114,182,0.16)' };
     if (vl === 'flip' || vl === 'flipy') return { svg: svgWrap('<path d="M8 2.5v11M5.5 5L2.5 8l3 3V5zM10.5 5l3 3-3 3V5z"/>'), color: '#2dd4bf', bg: 'rgba(45,212,191,0.16)' };
     if (vl.indexOf('anchor') === 0) return { svg: svgWrap('<circle cx="8" cy="8" r="3.5"/><path d="M8 1.5v2.5M8 12v2.5M1.5 8H4M12 8h2.5"/>'), color: '#fbbf24', bg: 'rgba(251,191,36,0.16)' };
+    if (vl.indexOf('splittext') === 0 || vl.indexOf('split') === 0) return { svg: svgWrap('<path d="M3 3h10M3 8h10M3 13h10"/><path d="M6 1.5v13"/>'), color: '#38bdf8', bg: 'rgba(56,189,248,0.16)' };
     if (vl === 'center') return { svg: svgWrap('<path d="M2.5 4h11M4.5 8h7M2.5 12h11"/>'), color: '#60a5fa', bg: 'rgba(96,165,250,0.16)' };
     if (vl === 'noexpr') return { svg: svgWrap('<path d="M3 13h10M6 13L3.5 10.5 10 4l2.5 2.5L6 13z"/>'), color: '#f87171', bg: 'rgba(248,113,113,0.16)' };
     if (vl.indexOf('posterize') >= 0 || nl.indexOf('fps') >= 0) return { svg: svgWrap('<rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M5 3v10M11 3v10M2 8h12"/>'), color: '#a78bfa', bg: 'rgba(167,139,250,0.16)' };
@@ -2031,6 +3025,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     ['cam', '3D Камера + Null', '3D Camera + Null'],
     ['nul', 'Нуль по центру компа', 'Comp-Fitted Null'],
     ['nulCam', 'Нуль орбиты камеры', 'Camera Orbit Null'],
+    ['nulFit', '3D Camera Null под слой', '3D Camera Null Fitted to Layer'],
     ['adj', 'Adjustment по слою', 'Adjustment to Selection'],
     ['textBox', 'Авто-плашка под текст', 'Auto Text Box'],
     ['trackMatte', 'Track Matte (Alpha)', 'Track Matte (Alpha)'],
@@ -2053,7 +3048,18 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     ['toggle3d', 'Вкл/Выкл 3D слой', 'Toggle 3D Layer'],
     ['resetTx', 'Сбросить Transform', 'Reset Transform'],
     ['workArea', 'Work Area по слоям', 'Work Area to Selection'],
-    ['anchorMid', 'Якорь в центр', 'Center Anchor'],
+    ['anchorTopLeft', 'Якорь: верх-слева', 'Anchor: Top Left'],
+    ['anchorTop', 'Якорь: верх', 'Anchor: Top'],
+    ['anchorTopRight', 'Якорь: верх-справа', 'Anchor: Top Right'],
+    ['anchorLeft', 'Якорь: слева', 'Anchor: Left'],
+    ['anchorMid', 'Якорь: центр', 'Anchor: Center'],
+    ['anchorRight', 'Якорь: справа', 'Anchor: Right'],
+    ['anchorBottomLeft', 'Якорь: низ-слева', 'Anchor: Bottom Left'],
+    ['anchorDown', 'Якорь: низ', 'Anchor: Bottom'],
+    ['anchorBottomRight', 'Якорь: низ-справа', 'Anchor: Bottom Right'],
+    ['splitLines', 'Разбить текст по строкам', 'Split Text by Lines'],
+    ['splitWords', 'Разбить текст по словам', 'Split Text by Words'],
+    ['splitLetters', 'Разбить текст по буквам', 'Split Text by Letters'],
     ['snapStart', 'Старт к курсору', 'Snap Start to CTI'],
     ['fadeInOut', 'Fade In/Out (10f)', 'Fade In/Out (10f)'],
     ['fitComp', 'Подогнать под комп', 'Fit to Comp'],
@@ -2109,7 +3115,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     'm-pre-each': { name: 'Pre-compose', desc: 'Pre-compose each · Shift: together · Alt: duplicate comp · Ctrl: un-precompose', shift: 'Pre-compose All', alt: 'Duplicate Comp', ctrl: 'Un-Precompose' },
     'm-crop': { name: 'Crop Precomp', desc: 'Trim precomp bounds · Shift: Un-Precompose · Alt: Render Queue', shift: 'Un-Precompose', alt: 'Render Queue' },
     'm-dup': { name: 'Duplicate', desc: 'True comp duplicate' },
-    'm-nul': { name: 'Parent Null', desc: '3D Null fitted to comp center & duration · Shift: selection center · Alt / Ctrl: camera orbit', shift: 'Selection Null', alt: 'Camera Orbit Null', ctrl: 'Camera Orbit Null' },
+    'm-nul': { name: 'Parent Null', desc: '3D Null at comp center & duration · Shift: selection center · Alt: camera orbit · Ctrl: 3D Camera Null (copies previous Null position & chains camera)', shift: 'Selection Null', alt: 'Camera Orbit Null', ctrl: 'Camera Null Chain' },
     'm-adj': { name: 'Adjustment', desc: 'Adjustment layer to selection · Shift: full comp', shift: 'Adj Full Comp' },
     'm-cam': { name: '3D CAM', desc: '30mm two-node centered camera + CAM CTRL · Shift: + DOF', shift: '3D CAM + DOF' },
     'm-3d': { name: '3D Layer', desc: 'Toggle 3D layer · Shift: Advanced 3D · Alt: Reset Transform', shift: 'Advanced 3D', alt: 'Reset Trans.' },
@@ -2126,6 +3132,373 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   function getSectionId(type) {
     return type === 'script' ? 'act' : (type || 'act');
   }
+
+  var SAER_VERSION = '${SAER_VERSION}';
+  var SAER_CHANNEL = '${SAER_CHANNEL}';
+  var SAER_HOST_VER = ${SAER_HOST_VER};
+  var SAER_DISPLAY_VERSION = '${SAER_DISPLAY_VERSION}';
+  var STATE_KEY = 'saer_panel_v4_state';
+  var SNAPSHOT_INTERVAL_MS = 15 * 60 * 1000;
+  var AUTO_KEEP_MAX = 12;
+  var RELEASE_KEEP_MAX = 15;
+
+  var saerStorage = (function() {
+    var fsApi = (window.cep && window.cep.fs) ? window.cep.fs : null;
+    var enc = (window.cep && window.cep.encoding && window.cep.encoding.UTF8) ? window.cep.encoding.UTF8 : 'UTF8';
+    var baseDir = '';
+    var legacyBackupDir = '';
+    var versionsDir = '';
+    var tierDirs = { pinned: '', release: '', auto: '' };
+    var statePath = '';
+    var bakPath = '';
+    var tmpPath = '';
+    var recentPath = '';
+    var recentTmpPath = '';
+    var saveTimer = null;
+    var pendingStateJson = '';
+    var lastSnapshotAt = 0;
+
+    function normPath(p) {
+      var s = String(p || '');
+      if (s.indexOf('file:///') === 0) s = decodeURIComponent(s.slice(8));
+      else if (s.indexOf('file://') === 0) s = decodeURIComponent(s.slice(7));
+      return s.replace(/\\\\/g, '/').replace(/\\/+$/, '');
+    }
+
+    function initPaths() {
+      if (!fsApi || !window.__adobe_cep__ || typeof window.__adobe_cep__.getSystemPath !== 'function') return false;
+      try {
+        var ud = normPath(window.__adobe_cep__.getSystemPath('userData'));
+        if (!ud) return false;
+        baseDir = ud + '/Saer_Panel';
+        legacyBackupDir = baseDir + '/backups';
+        versionsDir = baseDir + '/versions';
+        tierDirs = {
+          pinned: versionsDir + '/pinned',
+          release: versionsDir + '/releases',
+          auto: versionsDir + '/auto'
+        };
+        statePath = baseDir + '/state.json';
+        bakPath = baseDir + '/state.bak.json';
+        tmpPath = baseDir + '/state.tmp';
+        recentPath = baseDir + '/recent.json';
+        recentTmpPath = baseDir + '/recent.tmp';
+        return true;
+      } catch (e) { return false; }
+    }
+
+    var diskReady = initPaths();
+
+    function ensureDirs() {
+      if (!diskReady) return false;
+      try { fsApi.makedir(baseDir); } catch (e1) {}
+      try { fsApi.makedir(legacyBackupDir); } catch (e2) {}
+      try { fsApi.makedir(versionsDir); } catch (e3) {}
+      try { fsApi.makedir(tierDirs.pinned); } catch (e4) {}
+      try { fsApi.makedir(tierDirs.release); } catch (e5) {}
+      try { fsApi.makedir(tierDirs.auto); } catch (e6) {}
+      return true;
+    }
+
+    function readRaw(path) {
+      if (!diskReady || !path) return null;
+      try {
+        var r = fsApi.readFile(path, enc);
+        if (r && r.err === 0 && typeof r.data === 'string' && r.data.length > 0) return r.data;
+      } catch (e) {}
+      return null;
+    }
+
+    function parseValidStateObj(obj) {
+      if (!obj || typeof obj !== 'object') return null;
+      if (!Array.isArray(obj.profiles) || !obj.profiles.length) return null;
+      for (var i = 0; i < obj.profiles.length; i++) {
+        if (!obj.profiles[i] || !Array.isArray(obj.profiles[i].items)) return null;
+      }
+      return obj;
+    }
+
+    function parseValidState(raw) {
+      if (!raw || typeof raw !== 'string') return null;
+      try {
+        var parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') return null;
+        if (parsed.state && parseValidStateObj(parsed.state)) return parsed.state;
+        return parseValidStateObj(parsed);
+      } catch (e) { return null; }
+    }
+
+    function countState(st) {
+      var libs = (st && Array.isArray(st.profiles)) ? st.profiles.length : 0;
+      var btns = 0;
+      if (st && Array.isArray(st.profiles)) {
+        for (var i = 0; i < st.profiles.length; i++) {
+          if (st.profiles[i] && Array.isArray(st.profiles[i].items)) btns += st.profiles[i].items.length;
+        }
+      }
+      return { libs: libs, btns: btns };
+    }
+
+    function parseVersionRecord(raw, tier, fileName, fullPath) {
+      if (!raw || typeof raw !== 'string') return null;
+      try {
+        var parsed = JSON.parse(raw);
+        var st = null;
+        var isWrapped = !!(parsed && parsed.state && parseValidStateObj(parsed.state));
+        st = isWrapped ? parsed.state : parseValidStateObj(parsed);
+        if (!st) return null;
+        var cnt = countState(st);
+        return {
+          tier: isWrapped && parsed.tier ? parsed.tier : tier,
+          fileName: fileName || '',
+          path: fullPath || '',
+          label: isWrapped && parsed.label ? String(parsed.label) : '',
+          panelVersion: (isWrapped && parsed.panelVersion) ? String(parsed.panelVersion) : String(st.panelVersion || 'legacy'),
+          hostVer: (isWrapped && parsed.hostVer) ? Number(parsed.hostVer) : Number(st.hostVer || 0),
+          savedAt: (isWrapped && parsed.savedAt) ? String(parsed.savedAt) : '',
+          libCount: (isWrapped && typeof parsed.libCount === 'number') ? parsed.libCount : cnt.libs,
+          btnCount: (isWrapped && typeof parsed.btnCount === 'number') ? parsed.btnCount : cnt.btns,
+          state: st,
+          recentRuns: (isWrapped && Array.isArray(parsed.recentRuns)) ? parsed.recentRuns : null
+        };
+      } catch (e) { return null; }
+    }
+
+    function writeAtomic(target, tmp, data, prevBakTarget) {
+      if (!diskReady || !ensureDirs()) return false;
+      try {
+        var w = fsApi.writeFile(tmp, data, enc);
+        if (!w || w.err !== 0) return false;
+        var verify = fsApi.readFile(tmp, enc);
+        if (!verify || verify.err !== 0 || verify.data.length !== data.length) return false;
+        if (prevBakTarget) {
+          var prevRaw = readRaw(target);
+          if (prevRaw && parseValidState(prevRaw)) {
+            try { fsApi.writeFile(prevBakTarget, prevRaw, enc); } catch (be) {}
+          }
+        }
+        try { fsApi.deleteFile(target); } catch (de) {}
+        var rn = fsApi.rename(tmp, target);
+        if (rn && rn.err === 0) return true;
+        var fw = fsApi.writeFile(target, data, enc);
+        try { fsApi.deleteFile(tmp); } catch (ce) {}
+        return !!(fw && fw.err === 0);
+      } catch (e) { return false; }
+    }
+
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function stampNow() {
+      var d = new Date();
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+        '_' + pad2(d.getHours()) + '-' + pad2(d.getMinutes()) + '-' + pad2(d.getSeconds());
+    }
+    function safeSlug(s) {
+      return String(s || '').replace(/[^a-zA-Z0-9_\\u0400-\\u04FF-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+    }
+
+    function preserveCorrupt(raw) {
+      if (!diskReady || !raw) return;
+      try {
+        ensureDirs();
+        fsApi.writeFile(baseDir + '/state.corrupt_' + stampNow() + '.json', raw, enc);
+      } catch (e) {}
+    }
+
+    function listJsonInDir(dirPath) {
+      if (!diskReady || !ensureDirs() || !dirPath) return [];
+      try {
+        var rd = fsApi.readdir(dirPath);
+        if (!rd || rd.err !== 0 || !Array.isArray(rd.data)) return [];
+        return rd.data.filter(function(name) { return /\\.json$/i.test(name); }).sort();
+      } catch (e) { return []; }
+    }
+
+    function saveVersion(stateObj, opts) {
+      opts = opts || {};
+      var tier = opts.tier || 'auto';
+      if (!tierDirs[tier]) tier = 'auto';
+      var force = !!opts.force;
+      var now = Date.now();
+      if (tier === 'auto' && !force && lastSnapshotAt > 0 && (now - lastSnapshotAt) < SNAPSHOT_INTERVAL_MS) return null;
+      var valid = parseValidStateObj(stateObj);
+      if (!diskReady || !valid || !ensureDirs()) return null;
+      try {
+        var cnt = countState(valid);
+        var verTag = String(opts.panelVersion || valid.panelVersion || SAER_VERSION).replace(/[^a-zA-Z0-9.-]/g, '');
+        var label = String(opts.label || '').trim();
+        var slug = label ? ('_' + safeSlug(label)) : '';
+        var fileName = 'v' + verTag + '_' + stampNow() + slug + '.json';
+        var fullPath = tierDirs[tier] + '/' + fileName;
+        var record = {
+          format: 'saer-panel-version',
+          fullBackup: true,
+          tier: tier,
+          label: label,
+          panelVersion: verTag,
+          hostVer: Number(opts.hostVer || valid.hostVer || SAER_HOST_VER),
+          savedAt: new Date(now).toISOString(),
+          libCount: cnt.libs,
+          btnCount: cnt.btns,
+          state: valid,
+          recentRuns: Array.isArray(opts.recentRuns) ? opts.recentRuns : undefined
+        };
+        var res = fsApi.writeFile(fullPath, JSON.stringify(record, null, 2), enc);
+        if (!res || res.err !== 0) return null;
+        if (tier === 'auto') {
+          lastSnapshotAt = now;
+          var autos = listJsonInDir(tierDirs.auto);
+          while (autos.length > AUTO_KEEP_MAX) {
+            var oldAuto = autos.shift();
+            try { fsApi.deleteFile(tierDirs.auto + '/' + oldAuto); } catch (de1) {}
+          }
+        } else if (tier === 'release') {
+          var rels = listJsonInDir(tierDirs.release);
+          while (rels.length > RELEASE_KEEP_MAX) {
+            var oldRel = rels.shift();
+            try { fsApi.deleteFile(tierDirs.release + '/' + oldRel); } catch (de2) {}
+          }
+        }
+        return { tier: tier, fileName: fileName, path: fullPath, label: label, panelVersion: verTag, savedAt: record.savedAt };
+      } catch (e) { return null; }
+    }
+
+    function writeSnapshot(json, force) {
+      var st = parseValidState(json);
+      if (!st) return false;
+      return !!saveVersion(st, { tier: 'auto', force: !!force });
+    }
+
+    function listVersions() {
+      var out = { pinned: [], release: [], auto: [] };
+      if (!diskReady || !ensureDirs()) return out;
+      ['pinned', 'release', 'auto'].forEach(function(tier) {
+        var names = listJsonInDir(tierDirs[tier]).reverse();
+        names.forEach(function(nm) {
+          var p = tierDirs[tier] + '/' + nm;
+          var rec = parseVersionRecord(readRaw(p), tier, nm, p);
+          if (rec) out[tier].push(rec);
+        });
+      });
+      var legacy = listJsonInDir(legacyBackupDir).reverse();
+      legacy.forEach(function(nm) {
+        if (!/^state_.*\\.json$/.test(nm)) return;
+        var lp = legacyBackupDir + '/' + nm;
+        var lrec = parseVersionRecord(readRaw(lp), 'auto', nm, lp);
+        if (lrec) out.auto.push(lrec);
+      });
+      return out;
+    }
+
+    function deleteVersion(fullPath) {
+      if (!diskReady || !fullPath) return false;
+      if (fullPath.indexOf(versionsDir + '/') !== 0 && fullPath.indexOf(legacyBackupDir + '/') !== 0) return false;
+      try {
+        var r = fsApi.deleteFile(fullPath);
+        return !!(r && r.err === 0);
+      } catch (e) { return false; }
+    }
+
+    function loadState() {
+      var primaryRaw = readRaw(statePath);
+      var parsed = parseValidState(primaryRaw);
+      if (parsed) return { state: parsed, source: 'disk' };
+      if (primaryRaw) preserveCorrupt(primaryRaw);
+
+      var bakRaw = readRaw(bakPath);
+      parsed = parseValidState(bakRaw);
+      if (parsed) return { state: parsed, source: 'bak' };
+
+      var tiers = ['auto', 'release', 'pinned'];
+      for (var t = 0; t < tiers.length; t++) {
+        var names = listJsonInDir(tierDirs[tiers[t]]);
+        for (var i = names.length - 1; i >= 0; i--) {
+          parsed = parseValidState(readRaw(tierDirs[tiers[t]] + '/' + names[i]));
+          if (parsed) return { state: parsed, source: 'snapshot' };
+        }
+      }
+
+      var leg = listJsonInDir(legacyBackupDir);
+      for (var li = leg.length - 1; li >= 0; li--) {
+        parsed = parseValidState(readRaw(legacyBackupDir + '/' + leg[li]));
+        if (parsed) return { state: parsed, source: 'snapshot' };
+      }
+
+      try {
+        var lsRaw = localStorage.getItem(STATE_KEY);
+        parsed = parseValidState(lsRaw);
+        if (parsed) return { state: parsed, source: diskReady ? 'migrated' : 'local' };
+      } catch (le) {}
+
+      return { state: null, source: 'default' };
+    }
+
+    function flushState(jsonOverride) {
+      if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+      var json = jsonOverride || pendingStateJson;
+      pendingStateJson = '';
+      var st = parseValidState(json);
+      if (!st) return false;
+      try { localStorage.setItem(STATE_KEY, json); } catch (le) {}
+      if (!diskReady) return false;
+      var ok = writeAtomic(statePath, tmpPath, json, bakPath);
+      if (ok) saveVersion(st, { tier: 'auto', force: false });
+      return ok;
+    }
+
+    function scheduleSave(stateObj, immediate) {
+      var json = '';
+      try {
+        stateObj.panelVersion = SAER_VERSION;
+        stateObj.hostVer = SAER_HOST_VER;
+        json = JSON.stringify(stateObj);
+      } catch (e) { return false; }
+      if (!parseValidState(json)) return false;
+      try { localStorage.setItem(STATE_KEY, json); } catch (le) {}
+      pendingStateJson = json;
+      if (!diskReady) return true;
+      if (immediate) return flushState(json);
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(function() { flushState(); }, 250);
+      return true;
+    }
+
+    function loadRecent(fallbackKey) {
+      var raw = readRaw(recentPath);
+      if (raw) {
+        try {
+          var arr = JSON.parse(raw);
+          if (Array.isArray(arr)) return arr;
+        } catch (e) {}
+      }
+      try {
+        var ls = JSON.parse(localStorage.getItem(fallbackKey));
+        if (Array.isArray(ls)) return ls;
+      } catch (e2) {}
+      return [];
+    }
+
+    function saveRecent(arr, fallbackKey) {
+      var json = '[]';
+      try { json = JSON.stringify(arr); } catch (e) { return; }
+      try { localStorage.setItem(fallbackKey, json); } catch (le) {}
+      if (diskReady) writeAtomic(recentPath, recentTmpPath, json, null);
+    }
+
+    return {
+      isDiskReady: function() { return diskReady; },
+      getDir: function() { return baseDir; },
+      loadState: loadState,
+      scheduleSave: scheduleSave,
+      flushState: flushState,
+      saveVersion: saveVersion,
+      writeSnapshot: writeSnapshot,
+      listVersions: listVersions,
+      deleteVersion: deleteVersion,
+      parseValidState: parseValidState,
+      loadRecent: loadRecent,
+      saveRecent: saveRecent
+    };
+  })();
 
   var state = {
     profiles: DEFAULT_PROFILES,
@@ -2145,10 +3518,40 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     v10Orbit: true,
     v11Clean: true
   };
-  try {
-    var saved = localStorage.getItem('saer_panel_v4_state');
-    if (saved) state = JSON.parse(saved);
-  } catch (e) {}
+  var loadedInfo = saerStorage.loadState();
+  var bootNotice = '';
+  if (loadedInfo.state) {
+    state = loadedInfo.state;
+    var prevPanelVer = String(state.panelVersion || 'legacy');
+    if (prevPanelVer !== SAER_VERSION && saerStorage.isDiskReady()) {
+      try {
+        saerStorage.saveVersion(state, {
+          tier: 'release',
+          panelVersion: prevPanelVer === 'legacy' ? 'pre-' + SAER_VERSION : prevPanelVer,
+          hostVer: Number(state.hostVer || 0),
+          label: prevPanelVer === 'legacy' ? 'До ' + SAER_DISPLAY_VERSION : 'Обновление с v' + prevPanelVer,
+          force: true
+        });
+      } catch (eRelSnap) {}
+    }
+    state.panelVersion = SAER_VERSION;
+    state.hostVer = SAER_HOST_VER;
+    if (loadedInfo.source === 'bak' || loadedInfo.source === 'snapshot') {
+      bootNotice = 'recovered';
+      saerStorage.scheduleSave(state, true);
+    } else if (loadedInfo.source === 'migrated' || prevPanelVer !== SAER_VERSION) {
+      saerStorage.scheduleSave(state, true);
+      if (loadedInfo.source === 'migrated') {
+        try { saerStorage.writeSnapshot(JSON.stringify(state), true); } catch (eMigSnap) {}
+      }
+    }
+  } else {
+    state.panelVersion = SAER_VERSION;
+    state.hostVer = SAER_HOST_VER;
+    if (saerStorage.isDiskReady()) {
+      saerStorage.scheduleSave(state, true);
+    }
+  }
   if (typeof state.cleanMode !== 'boolean') state.cleanMode = false;
   if (typeof state.iconOnly !== 'boolean') state.iconOnly = false;
   if (typeof state.groupSections !== 'boolean') state.groupSections = false;
@@ -2171,9 +3574,9 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   }
 
   var EXPR_SNIPPETS = {
-    BOUNCE: '// Saer Bounce\\namp = 0.05;\\nfreq = 3.0;\\ndecay = 5.0;\\nn = 0;\\nif (numKeys > 0) {\\n  n = nearestKey(time).index;\\n  if (key(n).time > time) n--;\\n}\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }',
-    TASTY: '// Saer TASTY Bounce\\namp = 0.09;\\nfreq = 2.5;\\ndecay = 4.0;\\nn = 0;\\nif (numKeys > 0) {\\n  n = nearestKey(time).index;\\n  if (key(n).time > time) n--;\\n}\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }',
-    BOUNCE_SOFT: '// Saer Soft Bounce\\namp = 0.03;\\nfreq = 2.0;\\ndecay = 6.0;\\nn = 0;\\nif (numKeys > 0) {\\n  n = nearestKey(time).index;\\n  if (key(n).time > time) n--;\\n}\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(key(n).time - thisComp.frameDuration / 10);\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }'
+    BOUNCE: '// Saer Bounce\\namp = 0.05;\\nfreq = 3.0;\\ndecay = 5.0;\\nn = 0;\\nfor (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }',
+    TASTY: '// Saer TASTY Bounce\\namp = 0.09;\\nfreq = 2.5;\\ndecay = 4.0;\\nn = 0;\\nfor (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }',
+    BOUNCE_SOFT: '// Saer Soft Bounce\\namp = 0.03;\\nfreq = 2.0;\\ndecay = 6.0;\\nn = 0;\\nfor (i = 1; i <= numKeys; i++) { if (key(i).time <= time) n = i; }\\nif (n > 0) {\\n  t = time - key(n).time;\\n  if (t > 0 && t < 10) {\\n    v = velocityAtTime(Math.max(0, key(n).time - thisComp.frameDuration / 10));\\n    value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t);\\n  } else { value; }\\n} else { value; }'
   };
   if (state && Array.isArray(state.profiles)) {
     state.profiles.forEach(function(pr) {
@@ -2272,16 +3675,92 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
         if (!Array.isArray(pr10.items)) return;
         pr10.items.forEach(function(it10) {
           if (it10.id === 'm-nul') {
-            it10.description = '3D Null строго по центру и длительности компа · Shift: центр слоёв · Alt / Ctrl: орбита камеры';
+            it10.description = '3D Null строго по центру и длительности компа · Shift: центр слоёв · Alt: орбита камеры · Ctrl: подогнать под слой';
             it10.modifiers = it10.modifiers || {};
             if (!it10.modifiers.shift) it10.modifiers.shift = { label: 'Null по слоям', value: 'nulSel' };
             if (!it10.modifiers.alt) it10.modifiers.alt = { label: 'Null камеры', value: 'nulCam' };
-            if (!it10.modifiers.ctrl) it10.modifiers.ctrl = { label: 'Орбита камеры', value: 'nulCam' };
+            it10.modifiers.ctrl = { label: 'Подогнать под слой', value: 'nulFit' };
           }
         });
       });
       state.v10Orbit = true;
       try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e7) {}
+    }
+    if (!state.v12Tools) {
+      var v12Ids = ['m-anchor-tl','m-anchor-t','m-anchor-tr','m-anchor-l','m-anchor-r','m-anchor-bl','m-anchor-b','m-anchor-br','m-split-lines','m-split-words','m-split-letters'];
+      var v12Defs = [
+        ['m-anchor-tl', 'Якорь ↖', 'act', 'anchorTopLeft'], ['m-anchor-t', 'Якорь ↑', 'act', 'anchorTop'], ['m-anchor-tr', 'Якорь ↗', 'act', 'anchorTopRight'],
+        ['m-anchor-l', 'Якорь ←', 'act', 'anchorLeft'], ['m-anchor-r', 'Якорь →', 'act', 'anchorRight'], ['m-anchor-bl', 'Якорь ↙', 'act', 'anchorBottomLeft'],
+        ['m-anchor-b', 'Якорь ↓', 'act', 'anchorDown'], ['m-anchor-br', 'Якорь ↘', 'act', 'anchorBottomRight'],
+        ['m-split-lines', 'Текст: строки', 'act', 'splitLines'], ['m-split-words', 'Текст: слова', 'act', 'splitWords'], ['m-split-letters', 'Текст: буквы', 'act', 'splitLetters']
+      ];
+      state.profiles.forEach(function(pr12) {
+        if (!Array.isArray(pr12.items)) return;
+        var have12 = {}; pr12.items.forEach(function(it12) { have12[it12.id] = true; });
+        v12Defs.forEach(function(d12) {
+          if (!have12[d12[0]]) pr12.items.push({ id: d12[0], name: d12[1], type: d12[2], value: d12[3], description: d12[1] });
+        });
+      });
+      state.v12Tools = true;
+      try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e12) {}
+    }
+    if (!state.v13NullCtrl) {
+      state.profiles.forEach(function(pr13) {
+        if (!Array.isArray(pr13.items)) return;
+        pr13.items.forEach(function(it13) {
+          if (it13.id === 'm-nul') {
+            it13.description = '3D Null под выбранный слой · Shift: центр слоёв · Alt: орбита камеры · Ctrl: подогнать под слой';
+            it13.modifiers = it13.modifiers || {};
+            it13.modifiers.ctrl = { label: 'Подогнать под слой', value: 'nulFit' };
+          }
+        });
+      });
+      state.v13NullCtrl = true;
+      try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e13) {}
+    }
+    if (!state.v14NullFit) {
+      state.profiles.forEach(function(pr14) {
+        if (!Array.isArray(pr14.items)) return;
+        pr14.items.forEach(function(it14) {
+          if (it14.id === 'm-nul') {
+            it14.description = '3D Null под выбранный слой · Shift: центр слоёв · Alt: орбита камеры · Ctrl: подогнать под слой';
+            it14.modifiers = it14.modifiers || {};
+            it14.modifiers.ctrl = { label: 'Подогнать под слой', value: 'nulFit' };
+          }
+        });
+      });
+      state.v14NullFit = true;
+      try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e14) {}
+    }
+    if (!state.v15CamNullFit) {
+      state.profiles.forEach(function(pr15) {
+        if (!Array.isArray(pr15.items)) return;
+        pr15.items.forEach(function(it15) {
+          if (it15.id === 'm-nul') {
+            it15.description = '3D Null строго по центру и длительности компа · Shift: центр слоёв · Alt: орбита камеры · Ctrl: 3D Camera Null под слой';
+            it15.modifiers = it15.modifiers || {};
+            if (!it15.modifiers.shift) it15.modifiers.shift = { label: 'Null по слоям', value: 'nulSel' };
+            if (!it15.modifiers.alt) it15.modifiers.alt = { label: 'Null камеры', value: 'nulCam' };
+            it15.modifiers.ctrl = { label: 'Камера-Null по слою', value: 'nulFit' };
+          }
+        });
+      });
+      state.v15CamNullFit = true;
+      try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e15) {}
+    }
+    if (!state.v16CamNullChain) {
+      state.profiles.forEach(function(pr16) {
+        if (!Array.isArray(pr16.items)) return;
+        pr16.items.forEach(function(it16) {
+          if (it16.id === 'm-nul') {
+            it16.description = '3D Null по центру компа · Shift: центр слоёв · Alt: орбита камеры · Ctrl: Camera Null (копирует Position прошлого Null и привязывает)';
+            it16.modifiers = it16.modifiers || {};
+            it16.modifiers.ctrl = { label: 'Camera Null + прошлый Pos', value: 'nulFit' };
+          }
+        });
+      });
+      state.v16CamNullChain = true;
+      try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e16) {}
     }
     if (!state.v11Clean) {
       var junkIds11 = ['m-mb','m-solo','m-3d','m-sep','m-workarea','m-split','m-crop','m-dup','m-zdepth','m-12fps'];
@@ -2339,9 +3818,15 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   var themeListenerAttached = false;
   var $ = function(id) { return document.getElementById(id); };
 
-  function saveState() {
-    try { localStorage.setItem('saer_panel_v4_state', JSON.stringify(state)); } catch (e) {}
+  function saveState(immediate) {
+    saerStorage.scheduleSave(state, !!immediate);
   }
+
+  window.addEventListener('beforeunload', function() { saerStorage.flushState(); });
+  window.addEventListener('pagehide', function() { saerStorage.flushState(); });
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) saerStorage.flushState();
+  });
 
   function clampByte(n) { return Math.max(0, Math.min(255, Math.round(n))); }
   function rgbStr(r, g, b) { return 'rgb(' + clampByte(r) + ',' + clampByte(g) + ',' + clampByte(b) + ')'; }
@@ -2349,15 +3834,15 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   function syncAeHostTheme() {
     var docStyle = document.documentElement.style;
     if (state.themeMode === 'dark' || !window.__adobe_cep__ || !window.__adobe_cep__.getHostEnvironment) {
-      docStyle.setProperty('--bg', '#1d1d1d');
-      docStyle.setProperty('--header-bg', '#232323');
-      docStyle.setProperty('--surface', '#2a2a2a');
-      docStyle.setProperty('--surface-hover', '#333333');
-      docStyle.setProperty('--input-bg', '#161616');
-      docStyle.setProperty('--sub-bg', '#181818');
-      docStyle.setProperty('--border', 'rgba(255,255,255,0.09)');
-      docStyle.setProperty('--text', '#e0e0e0');
-      docStyle.setProperty('--muted', '#8e8e8e');
+      docStyle.setProperty('--bg', '#1b1c1e');
+      docStyle.setProperty('--header-bg', '#232427');
+      docStyle.setProperty('--surface', '#2c2d31');
+      docStyle.setProperty('--surface-hover', '#3a3b40');
+      docStyle.setProperty('--input-bg', '#131416');
+      docStyle.setProperty('--sub-bg', '#1b1c1e');
+      docStyle.setProperty('--border', 'rgba(255,255,255,0.08)');
+      docStyle.setProperty('--text', '#ececee');
+      docStyle.setProperty('--muted', '#a2a3a8');
       docStyle.setProperty('--btn-highlight', 'inset 0 1px 0 rgba(255,255,255,0.06)');
       docStyle.setProperty('--btn-shadow', '0 1px 2px rgba(0,0,0,0.28)');
       docStyle.setProperty('--ico-ring', 'inset 0 0 0 1px rgba(255,255,255,0.1)');
@@ -2380,8 +3865,8 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
           docStyle.setProperty('--input-bg', rgbStr(r - 7, g - 7, b - 7));
           docStyle.setProperty('--sub-bg', rgbStr(r - 4, g - 4, b - 4));
           docStyle.setProperty('--border', 'rgba(255,255,255,0.09)');
-          docStyle.setProperty('--text', '#e0e0e0');
-          docStyle.setProperty('--muted', '#8e8e8e');
+          docStyle.setProperty('--text', '#ececee');
+          docStyle.setProperty('--muted', '#a8a8a8');
           docStyle.setProperty('--btn-highlight', 'inset 0 1px 0 rgba(255,255,255,0.06)');
           docStyle.setProperty('--btn-shadow', '0 1px 2px rgba(0,0,0,0.28)');
           docStyle.setProperty('--ico-ring', 'inset 0 0 0 1px rgba(255,255,255,0.1)');
@@ -2428,14 +3913,15 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     var pct = Math.max(60, Math.min(200, Number(state.btnScale) || 100));
     var sc = pct / 100;
     var w = state.iconOnly ? Math.round(36 * sc) : Math.round(100 * sc);
-    var h = Math.round(30 * sc);
-    var fontPx = Math.max(9, Math.round(11 * (0.35 + 0.65 * sc)));
-    var icoPx = Math.max(12, Math.round((state.iconOnly ? 20 : 16) * sc));
+    var h = Math.round(38 * sc);
+    var fontPx = Math.max(10, Math.round(12 * (0.35 + 0.65 * sc)));
+    var icoPx = Math.max(14, Math.round((state.iconOnly ? 24 : 20) * sc));
     var padX = state.iconOnly ? Math.max(3, Math.round(5 * sc)) : Math.max(4, Math.round(7 * sc));
     var gapPx = state.iconOnly ? 0 : Math.max(3, Math.round(5 * sc));
     var rootStyle = $('root').style;
     rootStyle.setProperty('--btn-w', w + 'px');
     rootStyle.setProperty('--btn-h', h + 'px');
+    rootStyle.setProperty('--btn-lines', sc < 0.9 ? 1 : 2);
     rootStyle.setProperty('--btn-font', fontPx + 'px');
     rootStyle.setProperty('--btn-ico', icoPx + 'px');
     rootStyle.setProperty('--btn-pad-x', padX + 'px');
@@ -2486,13 +3972,13 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     $('optThemeAuto').textContent = t('Авто (из AE)', 'Auto (from AE)');
     $('optThemeDark').textContent = t('AE Тёмный', 'AE Dark');
     $('q').placeholder = t('Поиск кнопок...', 'Search buttons...');
-    if ($('selModeBtn')) $('selModeBtn').textContent = t('☑ Выбрать', '☑ Pick');
+    if ($('selModeBtn')) $('selModeBtn').textContent = t('Выбрать', 'Pick');
     if ($('selAllBtn')) $('selAllBtn').textContent = t('Все', 'All');
     if ($('selNoneBtn')) $('selNoneBtn').textContent = t('Снять', 'Clear');
     if ($('selCopyBtn')) $('selCopyBtn').textContent = t('Копировать →', 'Copy →');
     if ($('selMoveBtn')) $('selMoveBtn').textContent = t('Перенести →', 'Move →');
     if ($('selNewLibInput')) $('selNewLibInput').placeholder = t('Имя новой библиотеки...', 'New library name...');
-    $('modHint').textContent = t('Клик — применить · Удерживай Shift / Alt / Ctrl для доп. действия', 'Click — run · Hold Shift / Alt / Ctrl for alternate action');
+    $('modHint').textContent = t('Удерживай для доп. действия', 'Hold for alternate action');
     $('edBackBtn').textContent = t('← Кнопки', '← Buttons');
     $('edResetBtn').textContent = t('Сбросить', 'Reset');
     $('edTargetLbl').textContent = t('В библиотеку:', 'Save to library:');
@@ -2517,6 +4003,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     $('edShift').placeholder = t('Shift + клик (значение)', 'Shift + click (value)');
     $('edAlt').placeholder = t('Alt + клик (значение)', 'Alt + click (value)');
     $('edCtrl').placeholder = t('Ctrl + клик (значение)', 'Ctrl + click (value)');
+    MOD_KEYS.forEach(function(mk) { $(mk[1] + 'Lbl').placeholder = t('Подпись ', 'Label ') + mk[2]; });
     if ($('edAppearLbl')) $('edAppearLbl').textContent = t('Внешний вид: иконка и цвет', 'Appearance: icon & color');
     if ($('edAccentLbl')) $('edAccentLbl').textContent = t('Цвет:', 'Color:');
     if ($('edStyleBar')) $('edStyleBar').textContent = t('Метка', 'Bar');
@@ -2528,6 +4015,12 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     $('edSaveBtn').textContent = t('Сохранить кнопку', 'Save button');
     $('libsTitle').textContent = t('Мои библиотеки', 'My Libraries');
     $('libImpBtn').textContent = t('Загрузить .saer', 'Load .saer');
+    if ($('lblBackup')) $('lblBackup').textContent = t('Версии и бэкапы', 'Versions & Backups');
+    if ($('bakNowBtn')) $('bakNowBtn').textContent = t('+ Версия', '+ Version');
+    if ($('verToggleBtn')) $('verToggleBtn').textContent = verListOpen ? t('История ▴', 'History ▴') : t('История ▾', 'History ▾');
+    if ($('bakRestoreBtn')) $('bakRestoreBtn').textContent = t('Импорт', 'Import');
+    if ($('bakFolderBtn')) $('bakFolderBtn').textContent = t('Папка', 'Folder');
+    if ($('verLabelInput')) $('verLabelInput').placeholder = t('Имя версии (например: Перед монтажом)', 'Version name (optional)');
     $('newProfName').placeholder = t('Название новой библиотеки...', 'New library name...');
     $('newProfBtn').textContent = t('Создать', 'Create');
     var typeOpts = $('edType').options;
@@ -2689,9 +4182,201 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
 
   $('themeModeSel').addEventListener('change', function() {
     state.themeMode = this.value === 'dark' ? 'dark' : 'auto';
-    saveState();
+    saveState(true);
     syncAeHostTheme();
   });
+
+  var verListOpen = false;
+  var verSaveOpen = false;
+
+  function fmtVerDate(iso, fileName) {
+    if (iso) {
+      var d = new Date(iso);
+      if (!isNaN(d.getTime())) {
+        var p = function(n) { return (n < 10 ? '0' : '') + n; };
+        return p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+      }
+    }
+    var m = /(\\d{4})-(\\d{2})-(\\d{2})_(\\d{2})-(\\d{2})/.exec(fileName || '');
+    return m ? (m[3] + '.' + m[2] + ' ' + m[4] + ':' + m[5]) : '';
+  }
+
+  function applyRestoredState(nextState, nextRecent) {
+    state = nextState;
+    state.panelVersion = SAER_VERSION;
+    state.hostVer = SAER_HOST_VER;
+    if (typeof state.cleanMode !== 'boolean') state.cleanMode = false;
+    if (typeof state.iconOnly !== 'boolean') state.iconOnly = false;
+    if (typeof state.groupSections !== 'boolean') state.groupSections = false;
+    if (typeof state.showLibsTab !== 'boolean') state.showLibsTab = true;
+    if (state.themeMode !== 'auto' && state.themeMode !== 'dark') state.themeMode = 'auto';
+    if (typeof state.btnScale !== 'number') state.btnScale = 100;
+    if (state.lang !== 'en' && state.lang !== 'ru') state.lang = 'ru';
+    if (Array.isArray(nextRecent)) {
+      recentRuns = nextRecent.filter(function(r) { return r && r.p && r.id; });
+      saerStorage.saveRecent(recentRuns, RECENT_KEY);
+    }
+    saveState(true);
+    syncAeHostTheme();
+    applyLangUI();
+    renderLibs();
+    renderGrid();
+  }
+
+  function renderVersionList() {
+    var box = $('verList');
+    if (!box) return;
+    box.classList.toggle('hidden', !verListOpen);
+    if ($('verToggleBtn')) $('verToggleBtn').textContent = verListOpen ? t('История ▴', 'History ▴') : t('История ▾', 'History ▾');
+    if (!verListOpen) return;
+    box.innerHTML = '';
+    if (!saerStorage.isDiskReady()) {
+      var na = document.createElement('div');
+      na.className = 'ver-empty';
+      na.textContent = t('История файлов доступна внутри After Effects', 'File history is available inside After Effects');
+      box.appendChild(na);
+      return;
+    }
+    var grouped = saerStorage.listVersions();
+    var sections = [
+      ['pinned', t('Закреплённые', 'Pinned')],
+      ['release', t('Релизы (авто при обновлении)', 'Releases (auto on upgrade)')],
+      ['auto', t('Авто-снимки', 'Auto snapshots')]
+    ];
+    var total = 0;
+    sections.forEach(function(sec) {
+      var tier = sec[0];
+      var items = grouped[tier] || [];
+      if (!items.length) return;
+      total += items.length;
+      var grp = document.createElement('div');
+      grp.className = 'ver-group';
+      var lbl = document.createElement('div');
+      lbl.className = 'ver-group-lbl';
+      lbl.textContent = sec[1] + ' (' + items.length + ')';
+      grp.appendChild(lbl);
+      items.forEach(function(rec) {
+        var row = document.createElement('div');
+        row.className = 'ver-row';
+        var meta = document.createElement('div');
+        meta.className = 'ver-meta';
+        var nm = document.createElement('div');
+        nm.className = 'ver-name';
+        nm.textContent = rec.label || (fmtVerDate(rec.savedAt, rec.fileName) || rec.fileName);
+        var sub = document.createElement('div');
+        sub.className = 'ver-sub';
+        var when = fmtVerDate(rec.savedAt, rec.fileName);
+        sub.textContent = 'v' + rec.panelVersion + (when ? ' · ' + when : '') + ' · ' + rec.libCount + '/' + rec.btnCount;
+        meta.appendChild(nm);
+        meta.appendChild(sub);
+        var swBtn = document.createElement('button');
+        swBtn.type = 'button';
+        swBtn.className = 'icon-btn';
+        swBtn.style.cssText = 'padding:2px 6px;font-size:10px';
+        swBtn.textContent = t('Перекл.', 'Switch');
+        swBtn.onclick = function() {
+          try { saerStorage.saveVersion(state, { tier: 'auto', label: 'Перед откатом', recentRuns: recentRuns, force: true }); } catch (ePreSw) {}
+          applyRestoredState(rec.state, rec.recentRuns);
+          renderVersionList();
+          $('msg').textContent = t('Переключено на версию: ', 'Switched to version: ') + (rec.label || ('v' + rec.panelVersion));
+        };
+        var delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'icon-btn danger';
+        delBtn.style.cssText = 'padding:2px 5px;font-size:10px';
+        delBtn.textContent = '×';
+        delBtn.onclick = function() {
+          saerStorage.deleteVersion(rec.path);
+          renderVersionList();
+        };
+        row.appendChild(meta);
+        row.appendChild(swBtn);
+        row.appendChild(delBtn);
+        grp.appendChild(row);
+      });
+      box.appendChild(grp);
+    });
+    if (!total) {
+      var emp = document.createElement('div');
+      emp.className = 'ver-empty';
+      emp.textContent = t('Сохранённых версий пока нет', 'No saved versions yet');
+      box.appendChild(emp);
+    }
+  }
+
+  function commitPinnedVersion(customLabel) {
+    var cleanLabel = String(customLabel || '').trim();
+    var jsonStr = JSON.stringify(state);
+    saerStorage.flushState(jsonStr);
+    var savedRec = saerStorage.saveVersion(state, {
+      tier: 'pinned',
+      label: cleanLabel,
+      panelVersion: SAER_VERSION,
+      hostVer: SAER_HOST_VER,
+      recentRuns: recentRuns,
+      force: true
+    });
+    var payload = {
+      format: 'saer-panel-version',
+      fullBackup: true,
+      tier: 'pinned',
+      label: cleanLabel,
+      panelVersion: SAER_VERSION,
+      hostVer: SAER_HOST_VER,
+      savedAt: new Date().toISOString(),
+      state: state,
+      recentRuns: recentRuns
+    };
+    if (!saerStorage.isDiskReady()) {
+      var d = new Date();
+      var p2 = function(n) { return (n < 10 ? '0' : '') + n; };
+      var fname = 'SaerPanel_v' + SAER_VERSION + '_' + d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + '.json';
+      saveFileText(fname, JSON.stringify(payload, null, 2), t('Скачана версия ', 'Downloaded version ') + fname);
+    } else if (savedRec) {
+      $('msg').textContent = t('Сохранена версия: ', 'Saved version: ') + (cleanLabel || savedRec.fileName);
+      verListOpen = true;
+      renderVersionList();
+    } else {
+      $('msg').textContent = t('Ошибка сохранения версии', 'Failed to save version');
+    }
+    verSaveOpen = false;
+    if ($('verSaveRow')) $('verSaveRow').classList.add('hidden');
+    if ($('verLabelInput')) $('verLabelInput').value = '';
+  }
+
+  if ($('bakNowBtn')) $('bakNowBtn').onclick = function() {
+    verSaveOpen = !verSaveOpen;
+    if ($('verSaveRow')) $('verSaveRow').classList.toggle('hidden', !verSaveOpen);
+    if (verSaveOpen && $('verLabelInput')) $('verLabelInput').focus();
+  };
+  if ($('verSaveConfirmBtn')) $('verSaveConfirmBtn').onclick = function() {
+    commitPinnedVersion($('verLabelInput') ? $('verLabelInput').value : '');
+  };
+  if ($('verLabelInput')) $('verLabelInput').addEventListener('keydown', function(ev) {
+    if (ev.key === 'Enter') commitPinnedVersion(this.value);
+    else if (ev.key === 'Escape') {
+      verSaveOpen = false;
+      $('verSaveRow').classList.add('hidden');
+    }
+  });
+  if ($('verToggleBtn')) $('verToggleBtn').onclick = function() {
+    verListOpen = !verListOpen;
+    renderVersionList();
+  };
+
+  if ($('bakRestoreBtn')) $('bakRestoreBtn').onclick = function() {
+    $('saerFileInput').click();
+  };
+
+  if ($('bakFolderBtn')) $('bakFolderBtn').onclick = function() {
+    ensureHostLoaded(function(ok, err) {
+      if (!ok) { $('msg').textContent = err; return; }
+      window.__adobe_cep__.evalScript('saerOpenDataFolder("' + state.lang + '")', function(r) {
+        if (r && r !== 'ok') $('msg').textContent = decodeURIComponent(r);
+        else $('msg').textContent = t('Открыта папка Saer_Panel', 'Opened Saer_Panel folder');
+      });
+    });
+  };
 
   $('setScaleRange').addEventListener('input', function() {
     state.btnScale = Number(this.value);
@@ -2716,7 +4401,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
 
   function ensureHostLoaded(cb) {
     if (!window.__adobe_cep__) { cb(false, t('Открой панель внутри After Effects', 'Open the panel inside After Effects')); return; }
-    var chkCmd = '(typeof saerRunSmart === "function" && typeof SAER_HOST_VER !== "undefined" && SAER_HOST_VER === 12) ? "ok" : "stale"';
+    var chkCmd = '(typeof saerRunSmart === "function" && typeof SAER_HOST_VER !== "undefined" && SAER_HOST_VER === ${SAER_HOST_VER}) ? "ok" : "stale"';
     window.__adobe_cep__.evalScript(chkCmd, function(res) {
       if (res === 'ok') { cb(true); return; }
       var rawPath = '';
@@ -2725,12 +4410,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       var loadFileCmd = 'try { var f = new File("' + extPath.replace(/"/g, '\\\\"') + '/host.jsx"); if (f.exists) { $.evalFile(f); } ' + chkCmd + '; } catch(e) { "ERR:" + e.message; }';
       window.__adobe_cep__.evalScript(loadFileCmd, function(res2) {
         if (res2 === 'ok') { cb(true); return; }
-        window.__adobe_cep__.evalScript(HOST_JSX_SRC, function(res3) {
-          window.__adobe_cep__.evalScript('typeof saerRunSmart', function(chk) {
-            if (chk === 'function') cb(true);
-            else cb(false, (res3 && res3 !== 'EvalScript error.') ? res3 : (res2 || t('host.jsx не загружен', 'host.jsx not loaded')));
-          });
-        });
+        cb(false, (res2 && res2.indexOf('ERR:') === 0) ? res2.slice(4) : t('host.jsx не найден рядом с index.html или старой версии', 'host.jsx is missing next to index.html or outdated'));
       });
     });
   }
@@ -2747,6 +4427,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
 
     var activeVar = jsMod === 'shift' ? sVar : (jsMod === 'alt' ? aVar : (jsMod === 'ctrl' ? cVar : null));
     var baseLabel = locBtn(it, 'base', it.name);
+    var runProfId = state.activeId;
     var previewLabel = activeVar ? locBtn(it, jsMod, activeVar.label || baseLabel) : baseLabel;
 
     if (!window.__adobe_cep__) {
@@ -2774,6 +4455,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
           var doneVar = (usedMod !== 'base' && it.modifiers && it.modifiers[usedMod]) ? it.modifiers[usedMod] : null;
           var doneLabel = doneVar ? locBtn(it, usedMod, doneVar.label || baseLabel) : baseLabel;
           setStatus(t('Готово: ', 'Done: ') + doneLabel, false);
+          noteRecent(runProfId, it.id, doneVar ? usedMod : '', ev && ev.fromRecent);
         } else {
           var errMsg = decodeURIComponent(r || 'EvalScript error');
           var tCheck = (activeVar && activeVar.type) ? activeVar.type : it.type;
@@ -2796,6 +4478,8 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   }
 
   function makeItemButton(it, idx) {
+    if (it.id === 'm-anchor-mid') { delete it.modifiers; it.name = 'Anchor'; it.description = 'Опорная точка: сетка 3×3'; }
+    if (it.type === 'act' && it.value === 'nul') { delete it.modifiers; it.description = 'Нуль по длительности слоя в его опорной точке'; }
     var activeVariant = null;
     var activeModKey = 'base';
     if (modState.shift && it.modifiers && it.modifiers.shift) { activeVariant = it.modifiers.shift; activeModKey = 'shift'; }
@@ -2851,15 +4535,16 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       bgP.className = 'badge-pill';
       bgP.textContent = it.badge;
       bgP.style.background = (it.accent && hexToRgba(it.accent, 0.22)) || 'rgba(255,255,255,0.14)';
-      bgP.style.color = it.accent || '#e2e8f0';
+      bgP.style.color = it.accent || 'var(--text)';
       lblRow.appendChild(bgP);
     }
     txt.appendChild(lblRow);
 
-    if (it.hotkey) {
+    var hitMod = activeVariant ? '' : searchMods[it.id];
+    if (it.hotkey || hitMod) {
       var sub = document.createElement('span');
       sub.className = 'sub';
-      sub.textContent = it.hotkey;
+      sub.textContent = hitMod ? modName(hitMod) + ': ' + actionLabel(it, hitMod) : it.hotkey;
       txt.appendChild(sub);
     }
 
@@ -2896,6 +4581,120 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     bar.appendChild(frag);
   }
 
+  var searchMods = {};
+  var searchFirst = null;
+  var RECENT_KEY = 'saer_panel_recent';
+  var RECENT_MAX = 8;
+  var recentRuns = saerStorage.loadRecent(RECENT_KEY);
+  if (!Array.isArray(recentRuns)) recentRuns = [];
+  recentRuns = recentRuns.filter(function(r) { return r && r.p && r.id; });
+
+  function modName(mk) { return mk.charAt(0).toUpperCase() + mk.slice(1); }
+  function modEvent(mk) { return { shiftKey: mk === 'shift', altKey: mk === 'alt', ctrlKey: mk === 'ctrl' }; }
+  function hasModHeld(ev) { return ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey; }
+  function actionLabel(it, mk) {
+    var v = mk && it.modifiers && it.modifiers[mk];
+    var base = locBtn(it, 'base', it.name);
+    return v ? locBtn(it, mk, v.label || base) : base;
+  }
+  function searchNorm(s) { return String(s || '').toLowerCase().replace(/ё/g, 'е'); }
+  function builtinName(type, val) {
+    if (type !== 'act') return '';
+    var a = BUILTIN_ACTS.filter(function(x) { return x[0] === val; })[0];
+    return a ? a[1] + ' ' + a[2] : '';
+  }
+
+  // null — не найдено; rank — порядок в выдаче; mod — какое действие запустит Enter
+  function searchHit(it, q) {
+    var words = searchNorm(q).split(/\\s+/).filter(Boolean);
+    function has(s) { s = searchNorm(s); return words.every(function(w) { return s.indexOf(w) >= 0; }); }
+    var name = [locBtn(it, 'base', it.name), it.name, it.hotkey || ''].join(' ');
+    if (has(name)) return { rank: 0, mod: '' };
+
+    var en = state.lang === 'en' && BTN_EN[it.id];
+    var base = name + ' ' + builtinName(it.type, it.value);
+    var modDesc = { shift: '', alt: '', ctrl: '' };
+    [it.description, en && en.desc].join(' · ').split('·').forEach(function(part) {
+      var m = /^\\s*((?:shift|alt|ctrl)(?:\\s*[\\/+]\\s*(?:shift|alt|ctrl))*)\\s*:(.*)$/i.exec(part);
+      if (!m) { base += ' ' + part; return; }
+      ['shift', 'alt', 'ctrl'].forEach(function(mk) {
+        if (m[1].toLowerCase().indexOf(mk) >= 0) modDesc[mk] += ' ' + m[2];
+      });
+    });
+
+    var byLabel = '', byText = '', all = base;
+    ['shift', 'alt', 'ctrl'].forEach(function(mk) {
+      var v = it.modifiers && it.modifiers[mk];
+      var label = v ? [actionLabel(it, mk), v.label, builtinName(v.type || it.type, v.value)].join(' ') : '';
+      var text = mk + ' ' + label + ' ' + modDesc[mk];
+      if (v || modDesc[mk]) all += ' ' + text;
+      if (!v) return;
+      if (!byLabel && has(label)) byLabel = mk;
+      if (!byText && has(base + ' ' + text)) byText = mk;
+    });
+    if (has(base)) return { rank: byLabel ? 1 : 2, mod: '' };
+    if (byLabel || byText) return { rank: byLabel ? 1 : 2, mod: byLabel || byText };
+    return has(all) ? { rank: 3, mod: '' } : null;
+  }
+
+  function markFirstResult(q) {
+    searchFirst = null;
+    var hint = t('Удерживай для доп. действия', 'Hold for alternate action');
+    var el = q && !selectMode ? $('grid').querySelector('.it') : null;
+    if (el) {
+      var it = activeProfile().items[Number(el.dataset.idx)];
+      searchFirst = { it: it, mod: searchMods[it.id] || '' };
+      el.classList.add('enter-hit');
+      var held = modState.shift ? 'shift' : (modState.alt ? 'alt' : (modState.ctrl ? 'ctrl' : ''));
+      hint = 'Enter: ' + actionLabel(it, held || searchFirst.mod);
+    }
+    $('modHint').textContent = hint;
+    $('modHint').title = hint;
+  }
+
+  function noteRecent(profId, id, mk, keepOrder) {
+    function same(r) { return r.p === profId && r.id === id && (r.m || '') === mk; }
+    if (keepOrder && recentRuns.some(same)) return;
+    var left = RECENT_MAX - 1;
+    recentRuns = recentRuns.filter(function(r) { return !same(r) && (r.p !== profId || left-- > 0); });
+    recentRuns.unshift({ p: profId, id: id, m: mk });
+    saerStorage.saveRecent(recentRuns, RECENT_KEY);
+    renderRecent();
+  }
+
+  function renderRecent() {
+    var prof = activeProfile();
+    var tmp = document.createElement('div');
+    recentRuns.forEach(function(r) {
+      if (r.p !== prof.id) return;
+      var it = prof.items.filter(function(x) { return x.id === r.id; })[0];
+      var v = it && r.m ? it.modifiers && it.modifiers[r.m] : null;
+      if (!it || (r.m && !v)) return;
+      var label = actionLabel(it, r.m);
+      var vis = getBtnVisual((v && v.type) || it.type, v ? v.value : it.value, label, it.icon, it.accent);
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'rc';
+      b.dataset.id = it.id;
+      b.dataset.mod = r.m || '';
+      b.title = label + (r.m ? ' — ' + modName(r.m) + ' + ' + actionLabel(it, '') : '');
+      var ico = document.createElement('i');
+      ico.className = 'ico';
+      ico.innerHTML = vis.svg;
+      ico.style.color = vis.color;
+      ico.style.background = vis.bg;
+      var txt = document.createElement('span');
+      txt.textContent = label;
+      b.appendChild(ico);
+      b.appendChild(txt);
+      tmp.appendChild(b);
+    });
+    var list = $('recentList');
+    if (list.innerHTML !== tmp.innerHTML) list.innerHTML = tmp.innerHTML;
+    $('recentLbl').textContent = t('Недавние', 'Recent');
+    $('recentRow').classList.toggle('hidden', !list.children.length || selectMode || !!$('q').value.trim());
+  }
+
   function renderGrid() {
     var prof = activeProfile();
     $('profName').textContent = locProf(prof);
@@ -2906,13 +4705,16 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     var q = state.cleanMode ? '' : $('q').value.trim().toLowerCase();
     renderSectionBar(prof);
 
-    var filtered = [];
+    var ranked = [[], [], [], []];
+    searchMods = {};
     prof.items.forEach(function(it, idx) {
-      var dispNm = locBtn(it, 'base', it.name).toLowerCase();
-      if (q && dispNm.indexOf(q) < 0 && it.name.toLowerCase().indexOf(q) < 0 && (!it.hotkey || it.hotkey.toLowerCase().indexOf(q) < 0)) return;
       if (state.groupSections && activeSection !== 'all' && getSectionId(it.type) !== activeSection) return;
-      filtered.push({ item: it, idx: idx });
+      var hit = q ? searchHit(it, q) : { rank: 0, mod: '' };
+      if (!hit) return;
+      if (hit.mod) searchMods[it.id] = hit.mod;
+      ranked[hit.rank].push({ item: it, idx: idx });
     });
+    var filtered = ranked[0].concat(ranked[1], ranked[2], ranked[3]);
 
     var gridEl = $('grid');
     gridEl.innerHTML = '';
@@ -2940,8 +4742,16 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       filtered.forEach(function(entry) { frag.appendChild(makeItemButton(entry.item, entry.idx)); });
     }
 
+    if (!filtered.length) {
+      var empty = document.createElement('div');
+      empty.className = 'grid-empty';
+      empty.textContent = prof.items.length ? t('Ничего не найдено', 'Nothing found') : t('Здесь пока нет кнопок. Нажми + вверху', 'No buttons yet. Press + above');
+      frag.appendChild(empty);
+    }
     gridEl.appendChild(frag);
     $('cnt').textContent = filtered.length + '/' + prof.items.length;
+    markFirstResult(q);
+    renderRecent();
     renderSelBar();
   }
 
@@ -3083,7 +4893,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       var bg = document.createElement('span');
       bg.style.cssText = 'border-radius:3px;padding:0 3px;font-family:Consolas,monospace;font-size:8.5px;font-weight:700;text-transform:uppercase;flex-shrink:0';
       bg.style.background = (edAccent && hexToRgba(edAccent, 0.22)) || 'rgba(255,255,255,0.14)';
-      bg.style.color = edAccent || '#e2e8f0';
+      bg.style.color = edAccent || 'var(--text)';
       bg.textContent = bVal;
       pv.appendChild(bg);
     }
@@ -3165,6 +4975,65 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     }
   }
 
+  var MOD_KEYS = [['shift', 'edShift', 'Shift'], ['alt', 'edAlt', 'Alt'], ['ctrl', 'edCtrl', 'Ctrl']];
+  var edLoaded = {};
+  function rememberLoadedEditor(it) {
+    MOD_KEYS.forEach(function(mk) {
+      var m = it && it.modifiers && it.modifiers[mk[0]];
+      $(mk[1] + 'Lbl').value = m && m.label ? locBtn(it, mk[0], m.label) : '';
+    });
+    edLoaded = {};
+    ['edName', 'edVal'].concat(MOD_KEYS.map(function(mk) { return mk[1]; }), MOD_KEYS.map(function(mk) { return mk[1] + 'Lbl'; }))
+      .forEach(function(id) { edLoaded[id] = $(id).value; });
+  }
+  function edUnchanged(id) { return $(id).value === edLoaded[id]; }
+  function buildModifier(mk, orig, newType, btnName) {
+    var val = $(mk[1]).value.trim();
+    if (!val) return null;
+    var old = orig && orig.modifiers && orig.modifiers[mk[0]];
+    var m = old ? JSON.parse(JSON.stringify(old)) : {};
+    if (!old || !edUnchanged(mk[1])) { m.value = val; delete m.assetData; }
+    else if (!m.type && orig.type !== newType) { m.type = orig.type; }
+    if (!old || !edUnchanged(mk[1] + 'Lbl')) m.label = $(mk[1] + 'Lbl').value.trim() || btnName + ' (' + mk[2] + ')';
+    return m;
+  }
+
+  var UNDO_MS = 7000;
+  var undoTimer = null;
+  var deletedStack = [];
+  function hideUndoBar() {
+    clearTimeout(undoTimer);
+    deletedStack = [];
+    $('undoBar').classList.remove('show');
+  }
+  function deleteButton(prof, id) {
+    var idx = prof.items.map(function(x) { return x.id; }).indexOf(id);
+    if (idx < 0) return;
+    var item = prof.items.splice(idx, 1)[0];
+    deletedStack.push({ profId: prof.id, idx: idx, item: item });
+    saveState();
+    renderGrid();
+    $('undoTxt').textContent = deletedStack.length > 1
+      ? t('Удалено кнопок: ', 'Buttons deleted: ') + deletedStack.length
+      : t('Удалено: ', 'Deleted: ') + locBtn(item, 'base', item.name);
+    $('undoBtn').textContent = t('Отменить', 'Undo');
+    $('undoBar').classList.add('show');
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(hideUndoBar, UNDO_MS);
+  }
+  $('undoBtn').onclick = function() {
+    while (deletedStack.length) {
+      var d = deletedStack.pop();
+      var prof = state.profiles.filter(function(p) { return p.id === d.profId; })[0];
+      if (prof) prof.items.splice(Math.min(d.idx, prof.items.length), 0, d.item);
+    }
+    hideUndoBar();
+    saveState();
+    renderGrid();
+    if (curView === 'libs') renderLibs();
+    $('msg').textContent = t('Удаление отменено', 'Deletion undone');
+  };
+
   function loadEditor(it, targetProfId) {
     editingId = it ? it.id : null;
     editingOrigProfId = targetProfId || state.activeId;
@@ -3184,6 +5053,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     $('edShift').value = it && it.modifiers && it.modifiers.shift ? it.modifiers.shift.value : '';
     $('edAlt').value = it && it.modifiers && it.modifiers.alt ? it.modifiers.alt.value : '';
     $('edCtrl').value = it && it.modifiers && it.modifiers.ctrl ? it.modifiers.ctrl.value : '';
+    rememberLoadedEditor(it);
     edAdvOpen = !!(it && (it.hotkey || (it.modifiers && (it.modifiers.shift || it.modifiers.alt || it.modifiers.ctrl))));
     syncAdvUI();
     $('edDelBtn').classList.toggle('hidden', !it);
@@ -3522,9 +5392,10 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       var p = state.profiles.filter(function(x){ return x.id === targ.dataset.expProf; })[0];
       if (p) exportSaer(p);
     } else if (targ.dataset.delProf) {
+      try { saerStorage.writeSnapshot(JSON.stringify(state), true); } catch (eDelSnap) {}
       state.profiles = state.profiles.filter(function(x){ return x.id !== targ.dataset.delProf; });
       if (state.activeId === targ.dataset.delProf) state.activeId = state.profiles[0].id;
-      saveState(); renderLibs(); renderGrid();
+      saveState(true); renderLibs(); renderGrid();
     } else if (targ.dataset.recProf) {
       recMode = targ.dataset.recProf;
       targ.textContent = t('Нажми...', 'Press...');
@@ -3570,7 +5441,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   }
 
   function exportSaer(prof) {
-    var bundle = { format: 'saer-pack-v2', version: '2.0.0', exportedAt: new Date().toISOString(), profile: prof };
+    var bundle = { format: 'saer-pack-v2', version: SAER_VERSION, exportedAt: new Date().toISOString(), profile: prof };
     var fname = prof.name.replace(/[^a-zA-Z0-9_\\u0400-\\u04FF-]+/g, '_') + '.saer';
     saveFileText(fname, JSON.stringify(bundle, null, 2), 'Экспорт: ' + fname);
   }
@@ -3661,8 +5532,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     $('selAllBtn').onclick = function() {
       var qVal = $('q').value.trim().toLowerCase();
       activeProfile().items.forEach(function(it) {
-        var dispNm = locBtn(it, 'base', it.name).toLowerCase();
-        if (qVal && dispNm.indexOf(qVal) < 0 && it.name.toLowerCase().indexOf(qVal) < 0) return;
+        if (qVal && !searchHit(it, qVal)) return;
         if (state.groupSections && activeSection !== 'all' && getSectionId(it.type) !== activeSection) return;
         selectedBtnIds[it.id] = true;
       });
@@ -3767,9 +5637,7 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       dBtn.textContent = t('Удалить кнопку', 'Delete button');
       dBtn.onclick = function() {
         ctx.style.display = 'none';
-        var prof = activeProfile();
-        prof.items = prof.items.filter(function(x){ return x.id !== btnObj.id; });
-        saveState(); renderGrid();
+        deleteButton(activeProfile(), btnObj.id);
       };
       ctx.appendChild(dBtn);
     } else {
@@ -3865,6 +5733,27 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   $('q').addEventListener('input', function() {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(renderGrid, 80);
+  });
+  $('q').addEventListener('keydown', function(ev) {
+    if (recMode || ev.isComposing || (ev.key !== 'Escape' && ev.key !== 'Enter')) return;
+    ev.preventDefault();
+    if (ev.repeat) return;
+    clearTimeout(searchTimer);
+    if (ev.key === 'Escape') this.value = '';
+    renderGrid();
+    if (ev.key === 'Enter' && searchFirst) runButton(searchFirst.it, hasModHeld(ev) ? ev : modEvent(searchFirst.mod));
+  });
+  $('recentList').addEventListener('click', function(ev) {
+    var b = ev.target.closest('.rc');
+    if (!b) return;
+    var it = activeProfile().items.filter(function(x) { return x.id === b.dataset.id; })[0];
+    var run = hasModHeld(ev) ? ev : modEvent(b.dataset.mod);
+    run.fromRecent = true;
+    if (it) runButton(it, run);
+  });
+  $('recentList').addEventListener('wheel', function(ev) {
+    ev.preventDefault();
+    this.scrollLeft += ev.deltaY || ev.deltaX;
   });
 
   function syncMods(ev) {
@@ -4058,7 +5947,9 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
           $('edType').value = 'precomp';
           $('edVal').value = parts[1];
           $('edName').value = parts[2];
-          $('msg').textContent = t('Прекомпоз захвачен: ', 'Grabbed precomp: ') + parts[2];
+          renderEditorPreview();
+          var fileCnt = Number(parts[3]) || 0, missCnt = Number(parts[4]) || 0;
+          $('msg').textContent = t('Прекомпоз захвачен: ', 'Grabbed precomp: ') + parts[2] + (fileCnt ? t(' · внешних файлов: ', ' · external files: ') + fileCnt : '') + (missCnt ? t(', не найдено: ', ', missing: ') + missCnt : '');
         } else {
           $('msg').textContent = res.replace('ERR:', '');
         }
@@ -4071,10 +5962,15 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     var n = $('edName').value.trim() || t('Новая кнопка', 'New Button');
     var v = $('edVal').value.trim();
     if (!v) { $('msg').textContent = t('Укажи значение в шаге 3', 'Enter value in step 3'); return; }
+    var srcProf = editingId && state.profiles.filter(function(p){ return p.id === (editingOrigProfId || state.activeId); })[0];
+    var orig = srcProf ? srcProf.items.filter(function(x){ return x.id === editingId; })[0] : null;
+    if (orig && edUnchanged('edName')) n = orig.name;
+    if (orig && edUnchanged('edVal')) v = orig.value;
     var mods = {};
-    if ($('edShift').value.trim()) mods.shift = { label: n + ' (Shift)', value: $('edShift').value.trim() };
-    if ($('edAlt').value.trim()) mods.alt = { label: n + ' (Alt)', value: $('edAlt').value.trim() };
-    if ($('edCtrl').value.trim()) mods.ctrl = { label: n + ' (Ctrl)', value: $('edCtrl').value.trim() };
+    MOD_KEYS.forEach(function(mk) {
+      var m = buildModifier(mk, orig, tVal, n);
+      if (m) mods[mk[0]] = m;
+    });
 
     var bdg = $('edBadge') ? $('edBadge').value.trim().slice(0, 6) : '';
     var obj = {
@@ -4090,6 +5986,12 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
       hotkeyCode: edHotkeyCode || displayToCode($('edHotkey').value.trim()) || undefined,
       modifiers: Object.keys(mods).length ? mods : undefined
     };
+    if (orig) {
+      var merged = JSON.parse(JSON.stringify(orig));
+      Object.keys(obj).forEach(function(k) { merged[k] = obj[k]; });
+      if (orig.type !== tVal || orig.value !== v) delete merged.assetData;
+      obj = merged;
+    }
     var targetId = $('edTargetProf').value || state.activeId;
     var targetProf = state.profiles.filter(function(p){ return p.id === targetId; })[0] || activeProfile();
     if (editingId) {
@@ -4113,8 +6015,8 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
     if (!editingId) return;
     var origId = editingOrigProfId || state.activeId;
     var prof = state.profiles.filter(function(p){ return p.id === origId; })[0] || activeProfile();
-    prof.items = prof.items.filter(function(x){ return x.id !== editingId; });
-    saveState(); renderGrid(); switchView('panel');
+    deleteButton(prof, editingId);
+    switchView('panel');
   };
 
   $('newProfBtn').onclick = function() {
@@ -4131,17 +6033,32 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
   $('libImpBtn').onclick = function() { $('saerFileInput').click(); };
   $('saerFileInput').onchange = function(ev) {
     var f = ev.target.files[0];
+    ev.target.value = '';
     if (!f) return;
     var rd = new FileReader();
     rd.onload = function() {
       try {
         var data = JSON.parse(String(rd.result));
-        if (data && data.profile) {
+        var restoredState = null;
+        if (data && data.fullBackup && data.state && saerStorage.parseValidState(JSON.stringify(data.state))) {
+          restoredState = data.state;
+        } else if (data && saerStorage.parseValidState(JSON.stringify(data))) {
+          restoredState = data;
+        }
+        if (restoredState) {
+          try { saerStorage.saveVersion(state, { tier: 'auto', label: 'Перед импортом', recentRuns: recentRuns, force: true }); } catch (ePreRes) {}
+          applyRestoredState(restoredState, data && data.recentRuns);
+          try { saerStorage.saveVersion(state, { tier: 'pinned', label: (data && data.label) || 'Импорт', recentRuns: recentRuns, force: true }); } catch (ePostRes) {}
+          renderVersionList();
+          $('msg').textContent = t('Восстановлено библиотек: ', 'Restored libraries: ') + state.profiles.length;
+        } else if (data && data.profile) {
           data.profile.id = 'p_' + Date.now();
           state.profiles.push(data.profile);
           state.activeId = data.profile.id;
-          saveState(); renderLibs(); renderGrid();
+          saveState(true); renderLibs(); renderGrid();
           $('msg').textContent = t('Загружена библиотека: ', 'Loaded library: ') + data.profile.name;
+        } else {
+          $('msg').textContent = t('Ошибка .saer файла', 'Invalid .saer file');
         }
       } catch (err) { $('msg').textContent = t('Ошибка .saer файла', 'Invalid .saer file'); }
     };
@@ -4159,33 +6076,251 @@ export function generateCepIndexHtml(profiles: SaerProfile[]): string {
 
   syncAeHostTheme();
   applyLangUI();
+  if (bootNotice === 'recovered') {
+    $('msg').textContent = t('Восстановлено из резервной копии', 'Recovered from backup');
+  }
+})();
+</script>
+<script>
+(function () {
+  var sel = document.getElementById('skinSel'), saved = 'classic';
+  try { saved = localStorage.getItem('saer_skin') || 'classic'; } catch (e) {}
+  function apply(v) { document.documentElement.setAttribute('data-skin', v); }
+  sel.value = saved; apply(saved);
+  sel.addEventListener('change', function () {
+    apply(sel.value);
+    try { localStorage.setItem('saer_skin', sel.value); } catch (e) {}
+  });
+})();
+</script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var C = [[.09,.64,.5,1],[.17,0,0,1],[1,0,.5,1],[0,.97,.2,1],[1,0,0,1],[.55,0,.11,1],[0,.55,.45,1],[.55,0,1,.45],[.2,.8,.8,.2],[.59,0,.29,1],[.333,.333,.667,.667]];
+  function host(cmd, cb) {
+    if (!window.__adobe_cep__) { $('msg').textContent = 'Доступно внутри AE'; return; }
+    window.__adobe_cep__.evalScript(cmd, cb);
+  }
+  var own = [];
+  try { own = JSON.parse(localStorage.getItem('saer_curves')) || []; } catch (e) {}
+  function store() { try { localStorage.setItem('saer_curves', JSON.stringify(own)); } catch (e) {} }
+  function cmd(c) {
+    return 'saerEase(' + [Math.max(.001, Math.min(.999, c[0])), c[1], Math.max(.001, Math.min(.999, c[2])), c[3]].join(',') + ')';
+  }
+  function close() { $('sxPop').classList.add('hidden'); }
+  function svg(c) {
+    var x1 = c[0] * 80 + 10, y1 = 90 - c[1] * 80, x2 = c[2] * 80 + 10, y2 = 90 - c[3] * 80;
+    return '<svg viewBox="-5 -15 110 130" fill="none"><path d="M10 90C' + x1 + ' ' + y1 + ' ' + x2 + ' ' + y2 + ' 90 10" stroke="#7a52ff" stroke-width="7"/><path d="M10 90L' + x1 + ' ' + y1 + 'M90 10L' + x2 + ' ' + y2 + '" stroke="currentColor" stroke-width="4"/><g fill="currentColor"><circle cx="' + x1 + '" cy="' + y1 + '" r="7"/><circle cx="' + x2 + '" cy="' + y2 + '" r="7"/></g></svg>';
+  }
+  function tile(html, click) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.innerHTML = html; b.onclick = click;
+    $('sxEase').appendChild(b);
+    return b;
+  }
+  function draw() {
+    $('sxEase').innerHTML = '';
+    C.concat(own).forEach(function (c, i) {
+      var b = tile(svg(c), function (ev) {
+        if (ev.altKey && i >= C.length) { own.splice(i - C.length, 1); store(); draw(); return; }
+        close();
+        host(cmd(c), function (r) {
+          var x = String(r).split('|');
+          $('msg').textContent = x[0] === 'OK' && x[1] > 0 ? 'Кривая применена' : 'Выделите хотя бы два соседних ключа';
+        });
+      });
+      b.oncontextmenu = function (ev) {
+        ev.preventDefault(); close();
+        $('quickAddBtn').click();
+        $('edType').value = 'script';
+        $('edType').dispatchEvent(new Event('change', { bubbles: true }));
+        $('edName').value = 'Кривая ' + (i + 1);
+        $('edVal').value = cmd(c) + ';';
+        $('edVal').dispatchEvent(new Event('input', { bubbles: true }));
+      };
+    });
+    var free = Math.max(1, 25 - C.length - own.length);
+    for (var n = 0; n < free; n++) tile('+', save).title = 'Сохранить кривую с выделенных ключей';
+  }
+  function save() {
+      host('saerReadCurve()', function (r) {
+        var x = String(r).split('|');
+        if (x[0] !== 'OK') { close(); $('msg').textContent = 'Выделите два соседних ключа с разными значениями'; return; }
+        own.push(x[1].split(',').map(Number)); store(); draw();
+      });
+  }
+  var cur = [.2, .8, .8, .2], drag = -1;
+  function show() {
+    var c = cur, X1 = c[0] * 100, Y1 = 100 - c[1] * 100, X2 = c[2] * 100, Y2 = 100 - c[3] * 100, g = '';
+    for (var i = 0; i <= 100; i += 25) g += 'M' + i + ' 0V100M0 ' + i + 'H100';
+    $('sxEd').innerHTML = '<path d="' + g + '" stroke="currentColor" stroke-opacity=".18" fill="none"/>' +
+      '<path d="M0 100C' + X1 + ' ' + Y1 + ' ' + X2 + ' ' + Y2 + ' 100 0" stroke="currentColor" stroke-width="1.6" fill="none"/>' +
+      '<path d="M0 100L' + X1 + ' ' + Y1 + 'M100 0L' + X2 + ' ' + Y2 + '" stroke="#7a52ff" stroke-width="2.2"/>' +
+      '<circle cx="' + X1 + '" cy="' + Y1 + '" r="4.5" fill="#7a52ff"/><circle cx="' + X2 + '" cy="' + Y2 + '" r="4.5" fill="#7a52ff"/>';
+    $('sxNum').value = c.map(function (v) { return v.toFixed(2); }).join(', ');
+  }
+  function point(ev) {
+    var p = $('sxEd').createSVGPoint();
+    p.x = ev.clientX; p.y = ev.clientY;
+    return p.matrixTransform($('sxEd').getScreenCTM().inverse());
+  }
+  function move(ev) {
+    if (drag < 0) return;
+    var p = point(ev);
+    cur[drag] = Math.max(0, Math.min(1, p.x / 100));
+    cur[drag + 1] = Math.max(-.5, Math.min(1.5, (100 - p.y) / 100));
+    show();
+  }
+  $('sxEd').onmousedown = function (ev) {
+    var p = point(ev);
+    function dist(i) { return Math.hypot(p.x - cur[i] * 100, p.y - (100 - cur[i + 1] * 100)); }
+    drag = dist(0) <= dist(2) ? 0 : 2;
+    move(ev);
+  };
+  document.addEventListener('mousemove', move);
+  document.addEventListener('mouseup', function () { drag = -1; });
+  $('sxNum').onchange = function () {
+    var v = this.value.split(/[,; ]+/).filter(Boolean).map(Number);
+    if (v.length === 4 && v.every(isFinite)) cur = [Math.max(0, Math.min(1, v[0])), v[1], Math.max(0, Math.min(1, v[2])), v[3]];
+    show();
+  };
+  $('sxCopy').onclick = function () { $('sxNum').select(); document.execCommand('copy'); };
+  $('sxPaste').onclick = function () {
+    $('sxNum').select();
+    if (document.execCommand('paste')) $('sxNum').onchange(); else $('msg').textContent = 'Нажмите Ctrl+V в поле и Enter';
+  };
+  $('sxGo').onclick = function () {
+    host(cmd(cur), function (r) {
+      var x = String(r).split('|');
+      $('msg').textContent = x[0] === 'OK' && x[1] > 0 ? 'Кривая применена' : 'Выделите хотя бы два соседних ключа';
+    });
+  };
+  $('sxSave').onclick = function () { own.push(cur.slice()); store(); draw(); $('sxMode').click(); };
+  $('sxMode').onclick = function () {
+    var toInstant = $('sxInstant').classList.contains('hidden');
+    $('sxInstant').classList.toggle('hidden', !toInstant);
+    $('sxPresets').classList.toggle('hidden', toInstant);
+    $('sxTitle').textContent = toInstant ? 'Instant Curve' : 'Пресеты кривых';
+    $('sxMode').textContent = toInstant ? '← Пресеты' : 'Instant Curve →';
+  };
+  function size(v) { $('sxBox').style.width = v + 'px'; $('sxSize').value = v; }
+  try { size(localStorage.getItem('saer_curve_size') || 300); } catch (e) {}
+  $('sxSize').onchange = function () {
+    size(this.value);
+    try { localStorage.setItem('saer_curve_size', this.value); } catch (e) {}
+  };
+  show();
+  draw();
+  $('sxPop').onclick = function (ev) { if (ev.target === $('sxPop')) close(); };
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') close(); });
+  function place() {
+    var grid = $('grid');
+    if (grid.querySelector('.sx-tile')) return;
+    var box = grid.querySelector('.sec-grid') || grid;
+    var t = document.createElement('button');
+    t.type = 'button'; t.className = 'sx-tile';
+    t.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 13C9 13 7 3 14 3"/></svg><span>Кривые</span>';
+    t.onclick = function () { $('sxPop').classList.remove('hidden'); };
+    box.insertBefore(t, box.firstChild);
+  }
+  new MutationObserver(place).observe($('grid'), { childList: true });
+  place();
+  $('sxFxBtn').onclick = function () {
+    host('saerGrabFxFull()', function (r) {
+      var x = String(r).split('|');
+      if (x[0] !== 'OK') { $('msg').textContent = 'Выделите эффект на слое'; return; }
+      $('edType').value = 'script';
+      $('edType').dispatchEvent(new Event('change', { bubbles: true }));
+      $('edName').value = decodeURIComponent(x[1]);
+      $('edVal').value = decodeURIComponent(x[2]);
+      $('edVal').dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+})();
+</script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  function close() { $('apPop').classList.add('hidden'); }
+  function run(k) {
+    close();
+    if (!window.__adobe_cep__) { $('msg').textContent = 'Доступно внутри AE'; return; }
+    window.__adobe_cep__.evalScript('saerRun("act","' + k + '","","","ru")', function (r) {
+      var x = String(r);
+      if (x !== 'ok') { try { x = decodeURIComponent(x); } catch (e) {} $('msg').textContent = x; }
+    });
+  }
+  ['TopLeft', 'Top', 'TopRight', 'Left', 'Mid', 'Right', 'BottomLeft', 'Down', 'BottomRight'].forEach(function (n, i) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'icon-btn';
+    b.style.cssText = 'height:52px;padding:0;background:var(--surface);color:var(--text);position:relative';
+    b.innerHTML = '<i style="position:absolute;width:9px;height:9px;border-radius:50%;background:currentColor;left:calc(' + (i % 3) * 35 + '% + 11%);top:calc(' + Math.floor(i / 3) * 35 + '% + 8%)"></i>';
+    b.onclick = function () { run('anchor' + n); };
+    $('apGrid').appendChild(b);
+  });
+  $('apCenter').onclick = function () { run('center'); };
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest('#grid .it[data-id="m-anchor-mid"]');
+    if (!b || !$('selBar').classList.contains('hidden')) return;
+    ev.stopPropagation(); ev.preventDefault();
+    $('apPop').classList.remove('hidden');
+  }, true);
+  $('apPop').onclick = function (ev) { if (ev.target === $('apPop')) close(); };
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') close(); });
 })();
 </script>
 </body>
 </html>`;
 }
 
+export function generateInstallBat(): string {
+  return `@echo off
+chcp 65001 >nul
+title Установка Saer Panel
+set "SRC=%~dp0"
+set "DST=%APPDATA%\\Adobe\\CEP\\extensions"
+tasklist /FI "IMAGENAME eq AfterFX.exe" | find /I "AfterFX.exe" >nul && echo Сначала закройте After Effects. && pause && exit /b 1
+for %%V in (9 10 11 12 13) do reg add HKCU\\Software\\Adobe\\CSXS.%%V /v PlayerDebugMode /t REG_SZ /d 1 /f >nul
+call :copy com.saer.panel
+if exist "%DST%\\com.saer.panel.test" rmdir /S /Q "%DST%\\com.saer.panel.test"
+if exist "%ProgramFiles(x86)%\\Common Files\\Adobe\\CEP\\extensions\\com.saer.panel" echo ВНИМАНИЕ: есть старая копия в Program Files (x86). Удалите её, чтобы не было дубля.
+echo.
+echo Готово. Откройте After Effects: Window - Extensions - Saer Panel
+pause
+exit /b
+
+:copy
+if not exist "%SRC%%1\\CSXS\\manifest.xml" echo Не найдена папка %1. Сначала распакуйте весь архив.& exit /b 1
+if exist "%DST%\\%1" rmdir /S /Q "%DST%\\%1"
+xcopy "%SRC%%1" "%DST%\\%1" /E /I /Y /Q >nul
+if errorlevel 1 echo Ошибка копирования %1& exit /b 1
+echo Установлено: %1
+exit /b
+`.replace(/\r?\n/g, '\r\n');
+}
+
 export function generateReadmeTxt(): string {
-  return `Saer Panel v2.0 — Установка плагина в Adobe After Effects (Windows)
+  return `Saer Panel ${SAER_DISPLAY_VERSION} — Установка плагина в Adobe After Effects
 =====================================================================
 
-1. Распакуйте папку com.saer.panel в директорию CEP-расширений Windows:
-   C:\\Program Files (x86)\\Common Files\\Adobe\\CEP\\extensions\\com.saer.panel
-
-   (Для macOS: ~/Library/Application Support/Adobe/CEP/extensions/com.saer.panel)
-
-2. Включите режим отладки CEP-панелей в Windows (выполните в PowerShell / CMD):
-   reg add HKCU\\Software\\Adobe\\CSXS.9 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\\Software\\Adobe\\CSXS.10 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\\Software\\Adobe\\CSXS.11 /v PlayerDebugMode /t REG_SZ /d 1 /f
-   reg add HKCU\\Software\\Adobe\\CSXS.12 /v PlayerDebugMode /t REG_SZ /d 1 /f
-
-3. Перезапустите After Effects и откройте:
+Автоматическая установка (Windows):
+1. Полностью распакуйте архив (папка com.saer.panel и файл install.bat должны лежать рядом).
+2. Закройте After Effects и запустите install.bat.
+   Скрипт включит PlayerDebugMode для CSXS 9–13 и скопирует панель в:
+   %APPDATA%\\Adobe\\CEP\\extensions\\com.saer.panel
+3. Запустите After Effects и откройте:
    Window -> Extensions -> Saer Panel
 
-Что встроено прямо внутрь плагина Saer Panel в AE:
-- Вкладка «Кнопки»: ваши кнопки, быстрый поиск, удержание Shift/Alt/Ctrl для доп. действий и переключение текущей библиотеки сверху.
-- Кнопка «+ Кнопка»: конструктор кнопок с выбором целевой библиотеки, встроенными функциями, выражениями, скриптлетами и горячими клавишами.
-- Вкладка «Библиотеки»: создание новых библиотек, добавление кнопок прямо в нужную библиотеку и загрузка/сохранение .saer файлов.
+Ручная установка:
+- Windows: скопируйте папку com.saer.panel в %APPDATA%\\Adobe\\CEP\\extensions\\com.saer.panel
+  и выполните в CMD:
+  for %V in (9 10 11 12 13) do reg add HKCU\\Software\\Adobe\\CSXS.%V /v PlayerDebugMode /t REG_SZ /d 1 /f
+- macOS: скопируйте папку com.saer.panel в ~/Library/Application Support/Adobe/CEP/extensions/com.saer.panel
+  и выполните в Terminal:
+  for v in 9 10 11 12 13; do defaults write com.adobe.CSXS.$v PlayerDebugMode 1; done
+
+Хранилище и резервные копии:
+- Настройки, библиотеки, недавние действия и история версий сохраняются в:
+  %APPDATA%\\Saer_Panel\\ (macOS: ~/Library/Application Support/Saer_Panel/)
 - Файл SaerPanel_WinBinds.ahk: опциональный скрипт AutoHotkey v2 для глобальных горячих клавиш поверх таймлайна AE на Windows.`;
 }

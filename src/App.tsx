@@ -4,6 +4,7 @@ import { ButtonEditor } from './components/ButtonEditorModal';
 import { CepPanelDock } from './components/CepPanelDock';
 import { CodeExporter } from './components/CodeExporter';
 import { LibrariesManager } from './components/LibrariesManager';
+import { SAER_ZIP_NAME } from './cep/version';
 import { AppSection, TopBar } from './components/TopBar';
 import {
   BOUNCE_EXPR_DEFAULT,
@@ -548,7 +549,7 @@ export default function App() {
     setDownloading(true);
     try {
       await downloadSaerPluginZip(profiles);
-      setStatusMessage('Архив com.saer.panel_v2.zip скачан');
+      setStatusMessage(`Архив ${SAER_ZIP_NAME} скачан`);
       setStatusOk(true);
     } catch {
       setStatusMessage('Ошибка сборки ZIP');

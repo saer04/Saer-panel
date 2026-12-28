@@ -2,16 +2,18 @@ import JSZip from 'jszip';
 import {
   generateCepIndexHtml,
   generateHostJsx,
+  generateInstallBat,
   generateManifestXml,
   generateReadmeTxt,
   generateWindowsAhkScript,
 } from '../cep/cepTemplates';
+import { SAER_VERSION, SAER_ZIP_NAME } from '../cep/version';
 import { SaerPackFile, SaerProfile } from '../types/saer';
 
 export function exportProfileAsSaer(profile: SaerProfile): void {
   const bundle: SaerPackFile = {
     format: 'saer-pack-v2',
-    version: '2.0.0',
+    version: SAER_VERSION,
     exportedAt: new Date().toISOString(),
     profile,
   };
@@ -66,6 +68,7 @@ export async function parseSaerFile(file: File): Promise<SaerProfile> {
 
 export async function downloadSaerPluginZip(profiles: SaerProfile[]): Promise<void> {
   const zip = new JSZip();
+  zip.file('install.bat', generateInstallBat());
   const root = zip.folder('com.saer.panel');
   if (!root) throw new Error('Ошибка создания архива');
 
@@ -81,7 +84,7 @@ export async function downloadSaerPluginZip(profiles: SaerProfile[]): Promise<vo
     const safeName = p.name.replace(/[^\w\u0400-\u04FF-]+/g, '_');
     const pack: SaerPackFile = {
       format: 'saer-pack-v2',
-      version: '2.0.0',
+      version: SAER_VERSION,
       exportedAt: new Date().toISOString(),
       profile: p,
     };
@@ -92,7 +95,7 @@ export async function downloadSaerPluginZip(profiles: SaerProfile[]): Promise<vo
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'com.saer.panel_v2.zip';
+  a.download = SAER_ZIP_NAME;
   a.click();
   URL.revokeObjectURL(url);
 }
